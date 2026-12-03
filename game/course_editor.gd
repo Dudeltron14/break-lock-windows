@@ -53,7 +53,7 @@ func setup(scene: Node3D, shared_theme: Theme) -> void:
     var column := VBoxContainer.new()
     column.add_theme_constant_override("separation", 5)
     panel.add_child(column)
-    var eyebrow := _label("URBAN AIR SUPERIORITY   /   BUILD A COURSE", 13, Color("efc87f"))
+    var eyebrow := _label("BREAK LOCK   /   BUILD A COURSE", 13, Color("efc87f"))
     column.add_child(eyebrow)
     column.add_child(_label("COURSE EDITOR", 30, Color("fff9ed")))
     column.add_child(_label("MAP / ARENA", 12, Color("efc87f")))

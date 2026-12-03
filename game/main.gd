@@ -304,7 +304,10 @@ var loading_elapsed: float = 0.0
 var _loading_sync_clock: float = 0.0
 var _host_bind_display: String = ""
 var _host_port_display: int = PORT
-var _loaded_map_id: String = "big_sur"
+var _loaded_map_id: String = ""
+var _big_sur_loaded: bool = false
+var _lobby_preload_gen: int = 0
+var _lobby_preloading_map_id: String = ""
 var client_projectiles: Array = []
 var client_bullets: Array = []
 var _snapshot_seq := 0
@@ -331,9 +334,16 @@ var username_edit: LineEdit = null
 
 var mp_join_ip: LineEdit = null
 var mp_join_port: SpinBox = null
+var mp_room_code_edit: LineEdit = null
 var mp_host_mode_select: OptionButton = null
 var mp_host_port_spin: SpinBox = null
 var mp_host_bind_edit: LineEdit = null
+const DEFAULT_LOBBY_ORIGIN := "https://play.dudeltron14.win"
+const LOBBY_URL_CFG_PATH := "user://lobby_server_url.cfg"
+var active_room_code: String = ""
+var _lobby_origin: String = ""
+var _room_http: HTTPRequest = null
+var lobby_host_peer_id: int = 1
 
 var _match_plane_type: int = 0
 var _match_pre_stats: Dictionary = {}
@@ -396,21 +406,8 @@ func _poll_city_requests() -> void:
         elif state != ResourceLoader.THREAD_LOAD_IN_PROGRESS:
             city_requests.erase(id)
 
-func _prefetch_cities(delta: float) -> void:
+func _prefetch_cities(_delta: float) -> void:
     _poll_city_requests()
-    if is_dedicated or menu == null or not menu.visible or connecting or local_id > 0 or not players.is_empty() or map_loading:
-        return
-    city_prefetch_delay -= delta
-    if city_prefetch_delay > 0.0 or not city_requests.is_empty():
-        return
-    while city_prefetch_index < CityMaps.IDS.size():
-        var id: String = CityMaps.IDS[city_prefetch_index]
-        city_prefetch_index += 1
-        if CityMaps.is_procedural_map(id):
-            continue
-        var data := CityMaps.metadata(id)
-        if not data.is_empty() and not city_cache.has(id) and _request_city(id, data.mesh_file):
-            break
 
 func _spawn_position() -> Vector3:
     return START if active_map_id == "big_sur" else CityMaps.spawn(active_map_id)
@@ -447,6 +444,19 @@ func _select_map(id: String, saved := false) -> bool:
             return false
     return _commit_map(id, saved, city)
 
+func _is_map_ready(id: String) -> bool:
+    if id == "big_sur":
+        return _loaded_map_id == "big_sur" and _big_sur_loaded
+    return _loaded_map_id == id and has_node("CityWorld")
+
+func _unload_big_sur() -> void:
+    for child_name in ["AlephTerrain", "MappedDetails", "CoastalWater", "BigSurRunways", "BigSurForest"]:
+        if has_node(child_name):
+            var n := get_node(child_name)
+            remove_child(n)
+            n.free()
+    _big_sur_loaded = false
+
 func _commit_map(id: String, saved: bool, city: Node3D) -> bool:
     if id not in CityMaps.IDS or not players.is_empty():
         if city != null:
@@ -462,6 +472,10 @@ func _commit_map(id: String, saved: bool, city: Node3D) -> bool:
         remove_child(old)
         old.free()
     active_map_id = id
+    if id == "big_sur":
+        _ensure_big_sur_loaded()
+    elif _big_sur_loaded:
+        _unload_big_sur()
     _place_edge_fog()
     for child_name in ["AlephTerrain", "MappedDetails", "CoastalWater", "BigSurRunways", "BigSurForest"]:
         if has_node(child_name):
@@ -631,6 +645,10 @@ var pause_input_button: Button
 var leaving := false
 var title_status: Label
 var intro_plane: Node3D
+var menu_reel_player: VideoStreamPlayer = null
+var _menu_theme: Theme = null
+var _menu_focus_sb: StyleBoxFlat = null
+var _kb_nav_active: bool = false
 var intro_clock := 0.0
 var address: LineEdit
 var plane_select: OptionButton
@@ -753,12 +771,47 @@ func _show_hud_toast(msg: String) -> void:
 func _show_hud_toast_rpc(msg: String) -> void:
     _show_hud_toast(msg)
 
+func _is_net_peer() -> bool:
+    return multiplayer.multiplayer_peer is ENetMultiplayerPeer or multiplayer.multiplayer_peer is WebSocketMultiplayerPeer
+
+func _detect_lobby_origin() -> String:
+    if not _lobby_origin.is_empty():
+        return _lobby_origin
+    if FileAccess.file_exists(LOBBY_URL_CFG_PATH):
+        var saved := FileAccess.get_file_as_string(LOBBY_URL_CFG_PATH).strip_edges().trim_suffix("/")
+        if not saved.is_empty():
+            _lobby_origin = saved
+            return _lobby_origin
+    _lobby_origin = DEFAULT_LOBBY_ORIGIN
+    return _lobby_origin
+
+func _normalize_lobby_origin(raw: String) -> String:
+    var s := raw.strip_edges().trim_suffix("/")
+    if s.is_empty():
+        return _detect_lobby_origin()
+    if not s.begins_with("http://") and not s.begins_with("https://"):
+        if s.begins_with("127.0.0.1") or s.begins_with("localhost"):
+            s = "http://" + s
+        else:
+            s = "https://" + s
+    return s
+
+func _ws_url_for_room(origin: String, code: String) -> String:
+    var norm := _normalize_lobby_origin(origin)
+    var ws_base := norm.replace("https://", "wss://").replace("http://", "ws://")
+    return "%s/ws/%s" % [ws_base, code.strip_edges().to_upper()]
+
+func _build_room_invite_url() -> String:
+    if active_room_code.is_empty():
+        return ""
+    return "%s/?room=%s" % [_detect_lobby_origin(), active_room_code]
+
 func _is_remote_human(pid: int) -> bool:
     if pid <= 1 or bot_instances.has(pid):
         return false
     if players.has(pid) and bool(players[pid].get("is_bot", false)):
         return false
-    return multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server() and pid in multiplayer.get_peers()
+    return _is_net_peer() and multiplayer.is_server() and pid in multiplayer.get_peers()
 
 func _send_hud_toast(target_id: int, msg: String) -> void:
     if target_id == 0:
@@ -1008,7 +1061,22 @@ func _close_kbm_keybinds() -> void:
     else:
         _restore_controller_focus("CustomizeKbmKeybinds")
 
+func _set_kb_nav_focus_ring(active: bool) -> void:
+    if _kb_nav_active == active:
+        return
+    _kb_nav_active = active
+    if _menu_focus_sb:
+        _menu_focus_sb.border_color = Color(0.949, 0.788, 0.506, 1.0 if active else 0.0)
+    if _menu_theme:
+        var fc := Color("fff4df") if active else Color("ecf2fa")
+        for widget in ["Button", "OptionButton", "CheckButton", "CheckBox"]:
+            _menu_theme.set_color("font_focus_color", widget, fc)
+
 func _input(event: InputEvent) -> void:
+    if event is InputEventMouseMotion or event is InputEventMouseButton:
+        _set_kb_nav_focus_ring(false)
+    elif (event is InputEventKey and event.pressed) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+        _set_kb_nav_focus_ring(true)
     if collection_screen and collection_screen.visible:
         if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed and not event.echo:
             _close_progression_screens()
@@ -1297,6 +1365,11 @@ func _ready() -> void:
         _load_course()
     is_dedicated = "--server" in args
     if is_dedicated:
+        if not _is_map_ready(requested_map):
+            if not _select_map(requested_map):
+                push_error("Failed to load map for dedicated server: " + requested_map)
+                get_tree().quit(1)
+                return
         var port := _arg_value(args, "--port=", str(PORT)).to_int()
         _host(port, false, _arg_value(args, "--bind=", "127.0.0.1"))
     else:
@@ -1371,6 +1444,28 @@ func _make_world() -> void:
     sun_light = sun
     _make_clouds()
     _make_edge_fog()
+    _apply_coastal_look()
+    _set_sky_time(0.0)
+    _set_course(gates)
+    camera = Camera3D.new()
+    camera.current = true
+    camera.fov = 78
+    camera.near = 5.0 # Meter-scale water shelf needs depth precision over a 25 km view.
+    camera.far = 25000
+    camera.position = START + Vector3(0, 80, 250)
+    var audio_listener := AudioListener3D.new()
+    camera.add_child(audio_listener)
+    audio_listener.make_current()
+    add_child(camera)
+    camera.look_at(START, Vector3.UP)
+    _update_edge_fog()
+    _ensure_proj_assets()
+    _prewarm_projectile_shaders()
+
+func _ensure_big_sur_loaded() -> void:
+    if _big_sur_loaded:
+        return
+    _big_sur_loaded = true
     var terrain_path := "res://terrain/terrain.glb"
     if ResourceLoader.exists(terrain_path):
         var packed: PackedScene = load(terrain_path)
@@ -1435,27 +1530,10 @@ func _make_world() -> void:
     water.position.y = 2 # Above the Aleph DEM's sea-level shelf, below the visible coast.
     add_child(water)
     _make_big_sur_runways()
-    _rebuild_airfield_aaa_turrets()
-    _rebuild_cliff_waterfalls()
-    _rebuild_awacs_tankers()
-    _rebuild_sam_batteries()
-    _apply_coastal_look()
-    _set_sky_time(0.0)
-    _set_course(gates)
-    camera = Camera3D.new()
-    camera.current = true
-    camera.fov = 78
-    camera.near = 5.0 # Meter-scale water shelf needs depth precision over a 25 km view.
-    camera.far = 25000
-    camera.position = START + Vector3(0, 80, 250)
-    var audio_listener := AudioListener3D.new()
-    camera.add_child(audio_listener)
-    audio_listener.make_current()
-    add_child(camera)
-    camera.look_at(START, Vector3.UP)
-    _update_edge_fog()
-    _ensure_proj_assets()
-    _prewarm_projectile_shaders()
+    if has_node("AlephTerrain"):
+        var t_mesh := get_node("AlephTerrain").get_child(0) as MeshInstance3D
+        if t_mesh and t_mesh.find_children("*", "StaticBody3D", false, false).is_empty():
+            t_mesh.create_trimesh_collision()
 
 func _make_big_sur_runways() -> void:
     # Two opposing offshore naval aircraft carriers on opposite sides of Big Sur for team play
@@ -2625,6 +2703,8 @@ func _update_sam_batteries(delta: float) -> void:
 
 func get_map_ground_targets() -> Array:
     if active_map_id == "big_sur":
+        if not _big_sur_loaded:
+            _ensure_big_sur_loaded()
         var g := get_node_or_null("BigSurRunways")
         if g and g.has_meta("ground_targets"):
             return g.get_meta("ground_targets")
@@ -2819,6 +2899,8 @@ func _finish_attack_defend(win_team: int, reason: String) -> void:
 
 func get_team_runways() -> Array:
     if active_map_id == "big_sur":
+        if not _big_sur_loaded:
+            _ensure_big_sur_loaded()
         var g := get_node_or_null("BigSurRunways")
         if g and g.has_meta("team_runways"):
             return g.get_meta("team_runways")
@@ -3415,10 +3497,13 @@ func _save_course() -> bool:
     return true
 
 func _ensure_terrain_collision() -> void:
-    if active_map_id == "big_sur" and has_node("AlephTerrain"):
-        var mesh := get_node("AlephTerrain").get_child(0) as MeshInstance3D
-        if mesh.find_children("*", "StaticBody3D", false, false).is_empty():
-            mesh.create_trimesh_collision()
+    if active_map_id == "big_sur":
+        if not _is_map_ready("big_sur"):
+            _select_map("big_sur", false)
+        if has_node("AlephTerrain"):
+            var mesh := get_node("AlephTerrain").get_child(0) as MeshInstance3D
+            if mesh.find_children("*", "StaticBody3D", false, false).is_empty():
+                mesh.create_trimesh_collision()
 
 func _init_ui_hover_feedback(layer: CanvasLayer) -> void:
     if is_dedicated or DisplayServer.get_name() == "headless":
@@ -3479,6 +3564,24 @@ func _make_ui() -> void:
     menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
     layer.add_child(menu)
+    var reel_bg := ColorRect.new()
+    reel_bg.name = "MenuBackdrop"
+    reel_bg.color = Color("08111c")
+    reel_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    reel_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    menu.add_child(reel_bg)
+    if DisplayServer.get_name() != "headless" and ResourceLoader.exists("res://textures/menu_reel.ogv"):
+        var reel_stream := load("res://textures/menu_reel.ogv") as VideoStream
+        if reel_stream:
+            menu_reel_player = VideoStreamPlayer.new()
+            menu_reel_player.name = "MenuReelPlayer"
+            menu_reel_player.stream = reel_stream
+            menu_reel_player.expand = true
+            menu_reel_player.loop = true
+            menu_reel_player.volume_db = -80.0
+            menu_reel_player.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+            menu_reel_player.mouse_filter = Control.MOUSE_FILTER_IGNORE
+            menu.add_child(menu_reel_player)
     var gradient := Gradient.new()
     gradient.offsets = PackedFloat32Array([0.0, 0.48, 0.79, 1.0])
     gradient.colors = PackedColorArray([Color("0a142100"), Color("0a14211c"), Color("0a1421db"), Color("0a1421fa")])
@@ -3510,8 +3613,12 @@ func _make_ui() -> void:
     pressed_sb.border_color = Color("8ba9c2")
     var focus_sb := idle.duplicate() as StyleBoxFlat
     focus_sb.draw_center = false
-    focus_sb.border_color = Color("f2c981")
+    focus_sb.border_color = Color(0.949, 0.788, 0.506, 0.0)
     focus_sb.set_border_width_all(2)
+    _menu_focus_sb = focus_sb
+    _menu_theme = theme
+    var line_edit_focus_sb := focus_sb.duplicate() as StyleBoxFlat
+    line_edit_focus_sb.border_color = Color("f2c981")
     var disabled := idle.duplicate() as StyleBoxFlat
     disabled.bg_color = Color("111d2c")
     disabled.border_color = Color("28394b")
@@ -3521,7 +3628,7 @@ func _make_ui() -> void:
         theme.set_color("font_hover_color", widget, Color.WHITE)
         theme.set_color("font_pressed_color", widget, Color.WHITE)
         theme.set_color("font_hover_pressed_color", widget, Color.WHITE)
-        theme.set_color("font_focus_color", widget, Color("fff4df"))
+        theme.set_color("font_focus_color", widget, Color("ecf2fa"))
         theme.set_color("font_disabled_color", widget, Color("a2aebd"))
     for widget in ["Button", "OptionButton"]:
         theme.set_stylebox("normal", widget, idle)
@@ -3532,7 +3639,7 @@ func _make_ui() -> void:
     field.bg_color = Color("0f1a29")
     theme.set_stylebox("normal", "LineEdit", field)
     theme.set_stylebox("read_only", "LineEdit", disabled)
-    theme.set_stylebox("focus", "LineEdit", focus_sb)
+    theme.set_stylebox("focus", "LineEdit", line_edit_focus_sb)
     theme.set_color("font_placeholder_color", "LineEdit", Color("aab8c9"))
     theme.set_stylebox("panel", "PopupMenu", field)
     theme.set_stylebox("hover", "PopupMenu", hover)
@@ -3790,39 +3897,14 @@ func _make_ui() -> void:
     video_overlay.hide()
     var mast := VBoxContainer.new()
     mast.name = "Mast"
-    mast.anchor_left = 1.0
-    mast.anchor_right = 1.0
-    mast.offset_left = -540
-    mast.offset_right = -56
-    mast.offset_top = 58
-    mast.offset_bottom = 220
-    mast.add_theme_constant_override("separation", 2)
+    mast.visible = false
     menu.add_child(mast)
-    var eyebrow := Label.new()
-    eyebrow.text = "TACTICAL FLIGHT  /  AIR COMBAT"
-    eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    eyebrow.add_theme_font_size_override("font_size", 18)
-    eyebrow.add_theme_color_override("font_color", Color("efd19a"))
-    mast.add_child(eyebrow)
-    var title := Label.new()
-    title.text = "URBAN AIR\nSUPERIORITY"
-    title.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    title.add_theme_font_size_override("font_size", 66)
-    title.add_theme_color_override("font_color", Color("fff9ed"))
-    title.add_theme_constant_override("line_spacing", -8)
-    mast.add_child(title)
-    var tagline := Label.new()
-    tagline.text = "AIR COMBAT  /  TACTICAL STRIKE"
-    tagline.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    tagline.add_theme_font_size_override("font_size", 16)
-    tagline.add_theme_color_override("font_color", Color("efd19a"))
-    mast.add_child(tagline)
     var actions := VBoxContainer.new()
     actions.name = "Actions"
     actions.anchor_left = 1.0
     actions.anchor_right = 1.0
-    actions.anchor_top = 0.34
-    actions.anchor_bottom = 0.34
+    actions.anchor_top = 0.22
+    actions.anchor_bottom = 0.22
     actions.offset_left = -540
     actions.offset_right = -56
     actions.add_theme_constant_override("separation", 8)
@@ -3865,8 +3947,8 @@ func _make_ui() -> void:
     profile_card.anchor_bottom = 1.0
     profile_card.offset_left = 48
     profile_card.offset_right = 348
-    profile_card.offset_top = -126
-    profile_card.offset_bottom = -38
+    profile_card.offset_top = -134
+    profile_card.offset_bottom = -46
     var prof_style := idle.duplicate() as StyleBoxFlat
     prof_style.bg_color = Color(0.04, 0.08, 0.13, 0.90)
     prof_style.border_color = Color("efc87f")
@@ -3943,17 +4025,45 @@ func _make_ui() -> void:
     flow.add_child(flow_status)
     var mp_choice := _flow_screen(flow, "MpChoiceScreen")
     _flow_label(mp_choice, "MULTIPLAYER", 25)
-    _flow_label(mp_choice, "HOST OR JOIN A SQUADRON LOBBY", 16)
-    _flow_label(mp_choice, "Hosts jump straight into the lobby to choose map, mode, bots, and airframe. Joiners enter the host IP and port to join.", 13)
-    _flow_button(mp_choice, "HostGame", "HOST GAME", func():
+    _flow_label(mp_choice, "CROSS-PLAY ROOM (WEB + WINDOWS)", 15)
+    _flow_label(mp_choice, "Create a room to get a 5-character Room Code & web invite link, or enter a friend's Room Code to join across Browser & Windows.", 13)
+    _flow_button(mp_choice, "CreateRoom", "CREATE CROSS-PLAY ROOM", func():
+        _launch_mode = "mp_room"
+        _room_create_via_api()
+    )
+    _flow_button(mp_choice, "JoinRoomCode", "JOIN BY ROOM CODE", func():
+        _launch_mode = "mp_room_join"
+        _show_step("MpRoomJoinScreen", mp_room_code_edit)
+    )
+    _flow_label(mp_choice, "LAN / TAILSCALE DIRECT (UDP)", 15)
+    _flow_button(mp_choice, "HostGame", "HOST LAN / TAILSCALE (UDP)", func():
         _launch_mode = "mp_host"
         _host_create_lobby()
     )
-    _flow_button(mp_choice, "JoinGame", "JOIN GAME", func():
+    _flow_button(mp_choice, "JoinGame", "JOIN BY IP ADDRESS (UDP)", func():
         _launch_mode = "mp_join"
         _show_step("MpJoinScreen", mp_join_ip)
     )
     _flow_button(mp_choice, "Back", "BACK TO TITLE", _back_to_title)
+
+    var mp_room_join := _flow_screen(flow, "MpRoomJoinScreen")
+    _flow_label(mp_room_join, "JOIN CROSS-PLAY ROOM", 23)
+    _flow_label(mp_room_join, "Enter the 5-character Room Code shared by a Web or Windows host.", 14)
+    _flow_label(mp_room_join, "ROOM CODE", 14)
+    mp_room_code_edit = LineEdit.new()
+    mp_room_code_edit.name = "RoomCodeEdit"
+    mp_room_code_edit.placeholder_text = "e.g. F7K9M"
+    mp_room_code_edit.max_length = 8
+    mp_room_code_edit.text_submitted.connect(func(txt: String):
+        is_multiplayer_session = true
+        _join_room_code(txt)
+    )
+    mp_room_join.add_child(mp_room_code_edit)
+    _flow_button(mp_room_join, "JoinRoomSubmit", "CONNECT & JOIN ROOM", func():
+        is_multiplayer_session = true
+        _join_room_code(mp_room_code_edit.text)
+    )
+    _flow_button(mp_room_join, "Back", "BACK", _open_mp_choice)
 
     var mp_join := _flow_screen(flow, "MpJoinScreen")
     _flow_label(mp_join, "JOIN MULTIPLAYER", 23)
@@ -4328,29 +4438,20 @@ func _make_ui() -> void:
     quit_button.custom_minimum_size.y = 42
     quit_button.pressed.connect(func(): get_tree().quit())
     actions.add_child(quit_button)
-    var footer := VBoxContainer.new()
-    footer.name = "Footer"
-    footer.anchor_left = 1.0
-    footer.anchor_right = 1.0
-    footer.anchor_top = 1.0
-    footer.anchor_bottom = 1.0
-    footer.offset_left = -680
-    footer.offset_right = -56
-    footer.offset_top = -80
-    footer.offset_bottom = -20
-    menu.add_child(footer)
-    title_status = Label.new()
-    title_status.text = "TACTICAL AIR NET     /     UDP 7123"
-    title_status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    title_status.add_theme_font_size_override("font_size", 14)
-    title_status.add_theme_color_override("font_color", Color("f4f1e7"))
-    footer.add_child(title_status)
-    var credit := Label.new()
-    credit.text = "CITY MESH © GOOGLE AND PROVIDERS  ·  ROADS © OPENSTREETMAP CONTRIBUTORS"
-    credit.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    credit.add_theme_font_size_override("font_size", 11)
-    credit.add_theme_color_override("font_color", Color("c3cfcd"))
-    footer.add_child(credit)
+    var version_lbl := Label.new()
+    version_lbl.name = "VersionLabel"
+    version_lbl.text = "BREAK LOCK  ·  v0.3 (Windows Forward+)"
+    version_lbl.anchor_left = 0.0
+    version_lbl.anchor_right = 0.0
+    version_lbl.anchor_top = 1.0
+    version_lbl.anchor_bottom = 1.0
+    version_lbl.offset_left = 48
+    version_lbl.offset_right = 380
+    version_lbl.offset_top = -34
+    version_lbl.offset_bottom = -12
+    version_lbl.add_theme_font_size_override("font_size", 11)
+    version_lbl.add_theme_color_override("font_color", Color(0.68, 0.78, 0.88, 0.78))
+    menu.add_child(version_lbl)
     editor = load("res://course_editor.gd").new()
     editor.name = "CourseEditor"
     layer.add_child(editor)
@@ -4483,15 +4584,14 @@ func _configure_network_screen_for_mode() -> void:
 func _open_mp_choice() -> void:
     if map_loading:
         _cancel_map_load()
-    _show_step("MpChoiceScreen", menu.get_node("Flow/MpChoiceScreen/HostGame"))
+    _show_step("MpChoiceScreen", menu.get_node("Flow/MpChoiceScreen/CreateRoom"))
 
 func _show_step(step: String, focus: Control) -> void:
-    if step != "NetworkScreen" and step != "MpJoinScreen" and connecting:
+    if step != "NetworkScreen" and step != "MpJoinScreen" and step != "MpRoomJoinScreen" and connecting:
         connecting = false
         multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
     menu.get_node("Actions").hide()
     menu.get_node("Mast").hide()
-    menu.get_node("Footer").hide()
     var flow := menu.get_node("Flow")
     flow.offset_bottom = 0.0
     if step == "ControllerScreen" or step == "ManualScreen":
@@ -4505,7 +4605,7 @@ func _show_step(step: String, focus: Control) -> void:
         flow.anchor_top = 0.05
         flow.anchor_bottom = 0.95
     flow.show()
-    for screen_name in ["MpChoiceScreen", "MpJoinScreen", "MapScreen", "PlaneScreen", "NetworkScreen", "ControllerScreen", "ManualScreen"]:
+    for screen_name in ["MpChoiceScreen", "MpRoomJoinScreen", "MpJoinScreen", "MapScreen", "PlaneScreen", "NetworkScreen", "ControllerScreen", "ManualScreen"]:
         if flow.has_node(screen_name):
             flow.get_node(screen_name).visible = screen_name == step
     if step == "MapScreen":
@@ -4736,8 +4836,6 @@ func _back_to_title() -> void:
     flow.offset_bottom = 0.0
     flow.hide()
     menu.get_node("Actions").show()
-    menu.get_node("Mast").show()
-    menu.get_node("Footer").show()
     menu.get_node("Actions/PlayRace").grab_focus()
 
 func _tailscale_ipv4(interfaces: Array) -> String:
@@ -4795,6 +4893,11 @@ func _start_intro() -> void:
     camera.look_at(_spawn_position() + Vector3(650, 0, -950), Vector3.UP)
     for i in gates.size():
         get_node("RaceGate_%d" % i).hide()
+    if menu_reel_player:
+        menu_reel_player.show()
+        if not menu_reel_player.is_playing():
+            menu_reel_player.play()
+        return
     _bake_intro_frames()
     intro_plane = _make_plane_visual(-1, 1)
     _update_intro()
@@ -5890,13 +5993,18 @@ func _dismiss_title() -> void:
     if intro_plane:
         intro_plane.queue_free()
         intro_plane = null
+    if menu_reel_player:
+        menu_reel_player.stop()
+        menu_reel_player.hide()
     for i in gates.size():
         get_node("RaceGate_%d" % i).show()
-    menu.hide()
+    if menu:
+        menu.hide()
     var focus := get_viewport().gui_get_focus_owner()
     if focus:
         focus.release_focus()
-    status.show()
+    if status:
+        status.show()
     if combat_hud:
         combat_hud.show()
     Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -5905,9 +6013,12 @@ func _dismiss_title() -> void:
 func _set_status(text: String) -> void:
     if status:
         status.text = text
-    if title_status and menu.visible:
-        title_status.text = text
-        menu.get_node("Flow/FlowStatus").text = text
+    if menu and menu.visible:
+        if title_status:
+            title_status.text = text
+        var flow_status := menu.get_node_or_null("Flow/FlowStatus") as Label
+        if flow_status:
+            flow_status.text = text
     print(text)
 
 func _map_display_name(map_id: String) -> String:
@@ -5965,10 +6076,102 @@ func _broadcast_lobby_state() -> void:
         for pid in multiplayer.get_peers():
             rpc_sync_lobby.rpc_id(pid, active_map_id, active_game_mode, bot_count, plist, share)
 
+func _room_create_via_api() -> void:
+    if connecting:
+        _set_status("Still connecting; press Back to cancel")
+        return
+    var origin := _detect_lobby_origin()
+    if is_instance_valid(_room_http):
+        _room_http.queue_free()
+    _room_http = HTTPRequest.new()
+    add_child(_room_http)
+    _room_http.timeout = 12.0
+    _room_http.request_completed.connect(func(res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+        if is_instance_valid(_room_http):
+            _room_http.queue_free()
+            _room_http = null
+        if res != HTTPRequest.RESULT_SUCCESS or code < 200 or code >= 300:
+            var err_txt := body.get_string_from_utf8().strip_edges()
+            _set_status("Could not create room on %s (HTTP %d)%s" % [origin, code, (": " + err_txt) if not err_txt.is_empty() else ""])
+            return
+        var parsed = JSON.parse_string(body.get_string_from_utf8())
+        if not (parsed is Dictionary) or not parsed.has("code"):
+            _set_status("Invalid room response from lobby server.")
+            return
+        var room_code: String = str(parsed.get("code", "")).strip_edges().to_upper()
+        var ws_url: String = str(parsed.get("ws_url", "")).strip_edges()
+        if ws_url.is_empty():
+            ws_url = _ws_url_for_room(origin, room_code)
+        active_room_code = room_code
+        is_multiplayer_session = true
+        _join_ws_url(ws_url, room_code)
+    )
+    var url := origin + "/api/rooms"
+    _set_status("Creating cross-play room on %s..." % origin)
+    var err := _room_http.request(url, ["Content-Type: application/json"], HTTPClient.METHOD_POST, "{}")
+    if err != OK:
+        _set_status("Failed to contact lobby server (%s)" % str(err))
+
+func _join_room_code(code_raw: String) -> void:
+    var code := code_raw.strip_edges().to_upper()
+    if code.is_empty():
+        _set_status("Enter a 5-character Room Code.")
+        return
+    if connecting:
+        _set_status("Still connecting; press Back to cancel")
+        return
+    var origin := _detect_lobby_origin()
+    active_room_code = code
+    is_multiplayer_session = true
+    if is_instance_valid(_room_http):
+        _room_http.queue_free()
+    _room_http = HTTPRequest.new()
+    add_child(_room_http)
+    _room_http.timeout = 10.0
+    _room_http.request_completed.connect(func(res: int, http_code: int, _hdrs: PackedStringArray, body: PackedByteArray):
+        if is_instance_valid(_room_http):
+            _room_http.queue_free()
+            _room_http = null
+        if res != HTTPRequest.RESULT_SUCCESS or http_code == 404:
+            _set_status("Room %s not found or expired. Check the 5-character code or create a new room." % code)
+            return
+        if http_code < 200 or http_code >= 300:
+            var err_txt := body.get_string_from_utf8().strip_edges()
+            _set_status("Could not verify room %s (HTTP %d)%s" % [code, http_code, (": " + err_txt) if not err_txt.is_empty() else ""])
+            return
+        _join_ws_url(_ws_url_for_room(origin, code), code)
+    )
+    _set_status("Checking room %s..." % code)
+    var err := _room_http.request(origin + "/api/rooms/" + code)
+    if err != OK:
+        _join_ws_url(_ws_url_for_room(origin, code), code)
+
+func _join_ws_url(ws_url: String, room_label: String = "") -> void:
+    if connecting:
+        _set_status("Still connecting; press Back to cancel")
+        return
+    var peer := WebSocketMultiplayerPeer.new()
+    var error := peer.create_client(ws_url)
+    if error != OK:
+        _set_status("WebSocket connection error: %s" % error)
+        return
+    connecting = true
+    course_received = false
+    multiplayer.multiplayer_peer = peer
+    _set_status("Connecting to room %s..." % (room_label if not room_label.is_empty() else ws_url))
+    var attempt_peer := peer
+    get_tree().create_timer(10.0).timeout.connect(func():
+        if connecting and multiplayer.multiplayer_peer == attempt_peer:
+            connecting = false
+            multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
+            _set_status("Connection timed out for room %s. Please try again." % (room_label if not room_label.is_empty() else ws_url))
+    )
+
 func _host_create_lobby(custom_port: int = -1) -> void:
     if connecting:
         _set_status("Still connecting; press Back to cancel")
         return
+    active_room_code = ""
     var port := custom_port if custom_port > 0 else (int(mp_host_port_spin.value) if mp_host_port_spin else PORT)
     if port < 1 or port > 65535:
         _set_status("Invalid UDP port: %d" % port)
@@ -5996,6 +6199,9 @@ func _host_create_lobby(custom_port: int = -1) -> void:
     var host_name := _effective_local_username()
     peer_usernames[1] = host_name
     lobby_peers[1] = {"id": 1, "name": host_name, "plane": model_choice, "loaded": true, "is_host": true, "wso_of": 0}
+    if menu_reel_player:
+        menu_reel_player.stop()
+        menu_reel_player.hide()
     menu.hide()
     if post_match_screen:
         post_match_screen.hide()
@@ -6003,11 +6209,13 @@ func _host_create_lobby(custom_port: int = -1) -> void:
         mp_lobby_ui.clear_chat()
         mp_lobby_ui.hide_loading()
         mp_lobby_ui.show()
+        mp_lobby_ui.set_invite_url("")
         mp_lobby_ui.append_chat("", "Lobby opened on UDP %d. Share your Tailscale IP or connect via 127.0.0.1:%d." % [port, port], true)
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     previous_mouse_mode = Input.MOUSE_MODE_VISIBLE
     _broadcast_lobby_state()
     _set_status("Lobby open on *:%d" % port)
+    _preload_lobby_map_async(active_map_id)
 
 func _on_lobby_plane_selected(plane_idx: int) -> void:
     model_choice = clampi(plane_idx, 0, TYPES.size() - 1)
@@ -6017,13 +6225,13 @@ func _on_lobby_plane_selected(plane_idx: int) -> void:
         if lobby_peers.has(1):
             lobby_peers[1]["plane"] = model_choice
         _broadcast_lobby_state()
-    elif multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    elif _is_net_peer():
         rpc_lobby_select_plane.rpc_id(1, model_choice)
 
 func _on_lobby_wso_selected(pilot_id: int) -> void:
     if multiplayer.is_server():
         _server_set_lobby_wso(1, pilot_id)
-    elif multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    elif _is_net_peer():
         rpc_lobby_select_wso.rpc_id(1, pilot_id)
 
 func _server_set_lobby_wso(wso_id: int, pilot_id: int) -> void:
@@ -6056,29 +6264,67 @@ func rpc_lobby_select_wso(pilot_id: int) -> void:
     _server_set_lobby_wso(multiplayer.get_remote_sender_id(), pilot_id)
 
 func _on_lobby_bot_count_changed(count: int) -> void:
-    if not multiplayer.is_server():
+    if multiplayer.is_server():
+        bot_count = clampi(count, 0, MAX_BOTS)
+        if bot_count_spin:
+            bot_count_spin.value = bot_count
+        _broadcast_lobby_state()
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_host_set_bots.rpc_id(1, clampi(count, 0, MAX_BOTS))
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_set_bots(count: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
         return
-    bot_count = clampi(count, 0, MAX_BOTS)
-    if bot_count_spin:
-        bot_count_spin.value = bot_count
-    _broadcast_lobby_state()
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _on_lobby_bot_count_changed(count)
 
 func _on_lobby_mode_changed(mode_idx: int) -> void:
-    if not multiplayer.is_server():
+    if multiplayer.is_server():
+        active_game_mode = clampi(mode_idx, 0, GAME_MODE_NAMES.size() - 1)
+        if mode_select:
+            var mi: int = mode_select.get_item_index(active_game_mode)
+            mode_select.selected = mi if mi >= 0 else 0
+        _update_race_gates_visibility()
+        _broadcast_lobby_state()
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_host_set_mode.rpc_id(1, clampi(mode_idx, 0, GAME_MODE_NAMES.size() - 1))
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_set_mode(mode_idx: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
         return
-    active_game_mode = clampi(mode_idx, 0, GAME_MODE_NAMES.size() - 1)
-    if mode_select:
-        var mi: int = mode_select.get_item_index(active_game_mode)
-        mode_select.selected = mi if mi >= 0 else 0
-    _update_race_gates_visibility()
-    _broadcast_lobby_state()
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _on_lobby_mode_changed(mode_idx)
 
 func _on_lobby_map_changed(map_id: String) -> void:
-    if not multiplayer.is_server() or map_id not in CityMaps.IDS:
+    if map_id not in CityMaps.IDS:
         return
-    active_map_id = map_id
-    _broadcast_lobby_state()
-    _broadcast_lobby_chat("", "Host selected map: %s" % _map_display_name(map_id), true)
+    if multiplayer.is_server():
+        active_map_id = map_id
+        _broadcast_lobby_state()
+        _broadcast_lobby_chat("", "Host selected map: %s" % _map_display_name(map_id), true)
+        _preload_lobby_map_async(map_id)
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_host_set_map.rpc_id(1, map_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_set_map(map_id: String) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _on_lobby_map_changed(map_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_start() -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _host_start_lobby_match()
 
 func _on_lobby_chat_submitted(text: String) -> void:
     var clean := text.replace("\r", " ").replace("\n", " ").strip_edges().substr(0, 180)
@@ -6086,7 +6332,7 @@ func _on_lobby_chat_submitted(text: String) -> void:
         return
     if multiplayer.is_server():
         _broadcast_lobby_chat(_effective_local_username(), clean, false)
-    elif multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    elif _is_net_peer():
         rpc_lobby_chat_send.rpc_id(1, clean)
 
 func _broadcast_lobby_chat(sender: String, text: String, is_system: bool = false) -> void:
@@ -6127,13 +6373,77 @@ func rpc_lobby_chat_receive(sender: String, text: String, is_system: bool) -> vo
     if mp_lobby_ui:
         mp_lobby_ui.append_chat(sender, text, is_system)
 
+func _preload_lobby_map_async(map_id: String) -> void:
+    if map_id.is_empty() or _is_map_ready(map_id) or _lobby_preloading_map_id == map_id:
+        return
+    _lobby_preload_gen += 1
+    var gen := _lobby_preload_gen
+    _lobby_preloading_map_id = map_id
+    await get_tree().process_frame
+    await get_tree().process_frame
+    if gen != _lobby_preload_gen or session_phase != SessionPhase.LOBBY or active_map_id != map_id:
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        return
+    if map_id == "big_sur":
+        _select_map("big_sur", false)
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        return
+    if CityMaps.is_procedural_map(map_id):
+        var proc_city: Node3D = await _build_procedural_map_async(map_id)
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        if proc_city == null:
+            return
+        if gen != _lobby_preload_gen or session_phase != SessionPhase.LOBBY or active_map_id != map_id:
+            proc_city.free()
+            return
+        _commit_map(map_id, false, proc_city)
+        return
+    var data := CityMaps.metadata(map_id)
+    if data.is_empty() or not _request_city(map_id, data.mesh_file):
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        return
+    while city_requests.has(map_id):
+        await get_tree().process_frame
+        if gen != _lobby_preload_gen or session_phase != SessionPhase.LOBBY or active_map_id != map_id:
+            if _lobby_preloading_map_id == map_id:
+                _lobby_preloading_map_id = ""
+            return
+    var packed := city_cache.get(map_id) as PackedScene
+    if packed == null:
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        return
+    var city := CityMaps.instantiate(data, true, packed, false)
+    if city == null:
+        if _lobby_preloading_map_id == map_id:
+            _lobby_preloading_map_id = ""
+        return
+    var meshes := city.find_children("*", "MeshInstance3D", true, false)
+    if city is MeshInstance3D:
+        meshes.push_front(city)
+    for m in meshes:
+        await get_tree().process_frame
+        if gen != _lobby_preload_gen or session_phase != SessionPhase.LOBBY or active_map_id != map_id:
+            city.free()
+            if _lobby_preloading_map_id == map_id:
+                _lobby_preloading_map_id = ""
+            return
+        CityMaps.add_collision(m)
+    if _lobby_preloading_map_id == map_id:
+        _lobby_preloading_map_id = ""
+    _commit_map(map_id, false, city)
+
 func _ensure_host_lobby_map_loaded() -> bool:
+    while _lobby_preloading_map_id == active_map_id:
+        await get_tree().process_frame
+    if _is_map_ready(active_map_id):
+        return true
     if active_map_id == "big_sur":
-        if _loaded_map_id != "big_sur":
-            return _select_map("big_sur", false)
-        return true
-    if _loaded_map_id == active_map_id and has_node("CityWorld"):
-        return true
+        return _select_map("big_sur", false)
     if CityMaps.is_procedural_map(active_map_id):
         var proc_city: Node3D = await _build_procedural_map_async(active_map_id)
         if proc_city == null:
@@ -6159,7 +6469,11 @@ func _ensure_host_lobby_map_loaded() -> bool:
     return _commit_map(active_map_id, false, city)
 
 func _host_start_lobby_match() -> void:
-    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+    if session_phase != SessionPhase.LOBBY:
+        return
+    if not multiplayer.is_server():
+        if _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+            rpc_lobby_host_start.rpc_id(1)
         return
     session_phase = SessionPhase.LOADING
     loading_elapsed = 0.0
@@ -6515,14 +6829,19 @@ func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array,
         if pid_i > 0 and not p_nm.is_empty():
             peer_usernames[pid_i] = p_nm
     session_phase = SessionPhase.LOBBY
+    if menu_reel_player:
+        menu_reel_player.stop()
+        menu_reel_player.hide()
     menu.hide()
     if post_match_screen:
         post_match_screen.hide()
     if mp_lobby_ui:
         mp_lobby_ui.hide_loading()
         mp_lobby_ui.show()
+        mp_lobby_ui.set_invite_url(_build_room_invite_url())
+        var is_room_host: bool = bool(lobby_peers.get(local_id, {}).get("is_host", false))
         mp_lobby_ui.update_lobby(
-            false,
+            is_room_host,
             share_info,
             active_map_id,
             _map_display_name(active_map_id),
@@ -6538,6 +6857,7 @@ func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array,
         )
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     previous_mouse_mode = Input.MOUSE_MODE_VISIBLE
+    _preload_lobby_map_async(active_map_id)
 
 @rpc("authority", "call_remote", "reliable")
 func rpc_begin_match_load(map_id: String, mode_idx: int, course_pts: Array, server_sky_clock: float, join_in_progress: bool) -> void:
@@ -6781,18 +7101,23 @@ func _leave_flight() -> void:
         kbm_overlay.hide()
     if video_overlay:
         video_overlay.hide()
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_net_peer():
         if multiplayer.is_server():
             # Clients close together; don't relay disconnects to peers already closing.
             (multiplayer as SceneMultiplayer).server_relay = false
-            var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
-            for id in multiplayer.get_peers():
-                var remote := enet.get_peer(id)
-                if remote and remote.get_state() == ENetPacketPeer.STATE_CONNECTED and remote.get_channels() > 0:
+            if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+                var enet := multiplayer.multiplayer_peer as ENetMultiplayerPeer
+                for id in multiplayer.get_peers():
+                    var remote := enet.get_peer(id)
+                    if remote and remote.get_state() == ENetPacketPeer.STATE_CONNECTED and remote.get_channels() > 0:
+                        host_leaving.rpc_id(id)
+            else:
+                for id in multiplayer.get_peers():
                     host_leaving.rpc_id(id)
         else:
             client_leaving.rpc_id(1)
-        (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_host().flush()
+        if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+            (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_host().flush()
         await get_tree().create_timer(0.2).timeout
     _return_to_title("Returned to main menu.")
 
@@ -6812,11 +7137,13 @@ func _return_to_title(message: String) -> void:
     connecting = false
     local_id = 0
     is_multiplayer_session = false
+    active_room_code = ""
     session_phase = SessionPhase.TITLE
     lobby_peers.clear()
     loading_elapsed = 0.0
     _match_ended_handled = false
     if mp_lobby_ui:
+        mp_lobby_ui.set_invite_url("")
         mp_lobby_ui.hide_loading()
         mp_lobby_ui.hide()
     if post_match_screen:
@@ -6824,7 +7151,7 @@ func _return_to_title(message: String) -> void:
     var peer := multiplayer.multiplayer_peer
     multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
     (multiplayer as SceneMultiplayer).server_relay = true
-    if peer is ENetMultiplayerPeer:
+    if peer is ENetMultiplayerPeer or peer is WebSocketMultiplayerPeer:
         peer.close()
     for player in players.values():
         player.node.queue_free()
@@ -6916,7 +7243,8 @@ func _return_to_title(message: String) -> void:
 
 func _connected() -> void:
     connecting = false
-    (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 240000, 300000)
+    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 240000, 300000)
     local_id = multiplayer.get_unique_id()
     is_multiplayer_session = true
     var my_nm := _effective_local_username()
@@ -8143,7 +8471,7 @@ func _request_wso_predator_release() -> void:
     if multiplayer.is_server() and combat_manager:
         combat_manager.release_wso_predator(local_id)
         _sync_wso_state_to_clients()
-    elif multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    elif _is_net_peer():
         rpc_wso_predator_release.rpc_id(1)
 
 @rpc("any_peer", "call_remote", "unreliable")
@@ -8163,6 +8491,8 @@ func _set_subtree_material_overlay(node: Node, mat: Material) -> void:
     for ch in node.get_children():
         _set_subtree_material_overlay(ch, mat)
 
+var _flir_last_refresh_ms: int = 0
+
 func _update_flir_thermal_highlights(active: bool) -> void:
     if active and _flir_hot_mat == null:
         _flir_hot_mat = StandardMaterial3D.new()
@@ -8173,6 +8503,10 @@ func _update_flir_thermal_highlights(active: bool) -> void:
         _flir_hot_mat.emission_energy_multiplier = 2.0
     if not active and not _flir_glow_active:
         return
+    var now_ms := Time.get_ticks_msec()
+    if active == _flir_glow_active and (now_ms - _flir_last_refresh_ms) < 250:
+        return
+    _flir_last_refresh_ms = now_ms
     _flir_glow_active = active
     var host_id: int = _local_host_id()
     var my_team: int = int(visuals.get(host_id, {}).get("team", 0))
@@ -8215,7 +8549,7 @@ func _request_wso_detach() -> void:
         return
     if multiplayer.is_server():
         _server_detach_wso(local_id)
-    elif multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    elif _is_net_peer():
         rpc_wso_detach.rpc_id(1)
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -9180,8 +9514,8 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             camera.global_position = p_pos + p_fwd * 1.4
             camera.global_basis = Basis.looking_at(p_fwd, p_up)
             return
-        var aim_info: Dictionary = _wso_belly_world_aim(plane)
         if wso_tgp_view:
+            var aim_info: Dictionary = _wso_belly_world_aim(plane)
             if is_instance_valid(wso_cockpit_node):
                 wso_cockpit_node.visible = false
             if is_instance_valid(tgp_flir_overlay):
@@ -9201,16 +9535,19 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             _update_flir_thermal_highlights(false)
             if is_instance_valid(tgp_flir_overlay):
                 tgp_flir_overlay.visible = false
+            var target_basis: Basis = plane.global_basis * Basis(Vector3.UP, look_yaw) * Basis(Vector3.RIGHT, look_pitch)
+            var cam_basis: Basis = target_basis if snap else camera.global_basis.slerp(target_basis, 1.0 - exp(-22.0 * maxf(delta, 0.001)))
             if is_instance_valid(wso_cockpit_node):
                 wso_cockpit_node.visible = true
-                wso_cockpit_node.global_transform = plane.global_transform
+                wso_cockpit_node.global_position = plane.global_position
+                wso_cockpit_node.global_basis = plane.global_basis if snap else wso_cockpit_node.global_basis.slerp(plane.global_basis, 1.0 - exp(-22.0 * maxf(delta, 0.001)))
                 if wso_cockpit_node.has_method("update_wso_cockpit"):
                     wso_cockpit_node.update_wso_cockpit(_get_local_wso_hud_data(), delta)
             if absf(camera.fov - configured_fov) > 0.1:
                 camera.fov = configured_fov
             camera.near = 0.12
-            camera.global_position = plane.global_position + plane.global_basis * WSOCockpitScript.EYE_LOCAL_OFFSET
-            camera.global_basis = plane.global_basis * Basis(Vector3.UP, look_yaw) * Basis(Vector3.RIGHT, look_pitch)
+            camera.global_position = plane.global_position + (wso_cockpit_node.global_basis if is_instance_valid(wso_cockpit_node) else plane.global_basis) * WSOCockpitScript.EYE_LOCAL_OFFSET
+            camera.global_basis = cam_basis
             return
     _update_flir_thermal_highlights(false)
     if is_instance_valid(wso_cockpit_node):
@@ -9536,6 +9873,23 @@ func receive_course(points: Array, server_sky_clock: float, map_id: String = "bi
 func _client_apply_course(points: Array, server_sky_clock: float, map_id: String = "big_sur") -> void:
     var connection_id := local_id
     var generation := connection_generation
+    while _lobby_preloading_map_id == map_id:
+        await get_tree().process_frame
+        if local_id != connection_id or local_id <= 0 or generation != connection_generation:
+            return
+    if _is_map_ready(map_id):
+        if _valid_course(points, 2, map_id) and _set_course(points):
+            course_received = true
+            print("MAP_RECEIVED %s" % active_map_id)
+            print("COURSE_RECEIVED %d" % gates.size())
+            if not is_nan(server_sky_clock) and not is_inf(server_sky_clock) and server_sky_clock >= 0:
+                _set_sky_time(server_sky_clock)
+                print("SKY_SYNC %.1f" % sky_clock)
+            if _is_net_peer() and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+                course_loaded.rpc_id(1)
+                if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+                    (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 5000, 30000)
+        return
     if map_id != "big_sur" and not CityMaps.is_procedural_map(map_id):
         var data := CityMaps.metadata(map_id)
         if data.is_empty() or not _request_city(map_id, data.mesh_file):
@@ -9561,9 +9915,10 @@ func _client_apply_course(points: Array, server_sky_clock: float, map_id: String
             if not is_nan(server_sky_clock) and not is_inf(server_sky_clock) and server_sky_clock >= 0:
                 _set_sky_time(server_sky_clock)
                 print("SKY_SYNC %.1f" % sky_clock)
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+            if _is_net_peer() and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
                 course_loaded.rpc_id(1)
-                (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 5000, 30000)
+                if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+                    (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 5000, 30000)
         return
     if _valid_course(points, 2, map_id) and _select_map(map_id) and _set_course(points):
         course_received = true
@@ -9572,9 +9927,10 @@ func _client_apply_course(points: Array, server_sky_clock: float, map_id: String
         if not is_nan(server_sky_clock) and not is_inf(server_sky_clock) and server_sky_clock >= 0:
             _set_sky_time(server_sky_clock)
             print("SKY_SYNC %.1f" % sky_clock)
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+        if _is_net_peer() and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
             course_loaded.rpc_id(1)
-            (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 5000, 30000)
+            if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+                (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1).set_timeout(32, 5000, 30000)
 
 var _last_explosion_pos := Vector3(99999, 99999, 99999)
 var _last_explosion_time := -100.0

@@ -165,7 +165,7 @@ func _ready() -> void:
 	header.add_child(title_box)
 
 	var eyebrow := Label.new()
-	eyebrow.text = "URBAN AIR SUPERIORITY  ·  PILOT FIELD REFERENCE"
+	eyebrow.text = "BREAK LOCK  ·  PILOT FIELD REFERENCE"
 	eyebrow.add_theme_font_size_override("font_size", 11)
 	eyebrow.add_theme_color_override("font_color", Color("efc87f"))
 	title_box.add_child(eyebrow)

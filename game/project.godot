@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Urban Air Superiority"
+config/name="Break Lock"
 run/main_scene="res://boot_splash.tscn"
 boot_splash/bg_color=Color(0.025, 0.045, 0.08, 1)
 boot_splash/image="res://textures/splash_art.png"
@@ -31,7 +31,7 @@ window/stretch/aspect="expand"
 
 [dotnet]
 
-project/assembly_name="Urban Air Superiority"
+project/assembly_name="Break Lock"
 
 [rendering]
 

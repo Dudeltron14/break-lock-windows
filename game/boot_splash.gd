@@ -96,7 +96,7 @@ func _build_ui() -> void:
 	vbox.add_child(eyebrow)
 
 	var title := Label.new()
-	title.text = "URBAN AIR SUPERIORITY"
+	title.text = "BREAK LOCK"
 	title.add_theme_font_size_override("font_size", 46)
 	title.add_theme_color_override("font_color", Color("fff9ed"))
 	vbox.add_child(title)
@@ -156,10 +156,12 @@ func _build_ui() -> void:
 	_bar_track.add_child(_bar_fill)
 
 func _queue_loads() -> void:
+	# Maps load strictly on-demand when a match or lobby starts; only load main.tscn here for an instant menu boot.
+	if OS.has_feature("web"):
+		get_tree().call_deferred("change_scene_to_file", MAIN_SCENE_PATH)
+		return
 	var candidates := [
-		{"path": "res://terrain/terrain.glb", "label": "LOADING COASTAL TERRAIN...", "weight": 0.40},
-		{"path": "res://terrain/details.glb", "label": "LOADING WORLD DETAILS...", "weight": 0.20},
-		{"path": MAIN_SCENE_PATH, "label": "INITIALIZING FLIGHT SYSTEMS...", "weight": 0.40},
+		{"path": MAIN_SCENE_PATH, "label": "INITIALIZING FLIGHT SYSTEMS...", "weight": 1.0},
 	]
 	for c in candidates:
 		if ResourceLoader.exists(c.path):
@@ -242,42 +244,13 @@ func _staggered_scene_handoff() -> void:
 	tree.root.add_child(main_inst)
 	tree.current_scene = main_inst
 
-	# Temporarily hide heavy 3D shader groups so OpenGL compiles them across separate frames
-	# instead of blocking the Windows message pump for 8-10 seconds on a single frame.
-	var stages := [
-		{"nodes": ["CoastalWater"], "pct": 0.68, "label": "COMPILING COASTAL WATER SHADERS..."},
-		{"nodes": ["AlephTerrain"], "pct": 0.80, "label": "COMPILING TERRAIN SHADERS..."},
-		{"nodes": ["MappedDetails"], "pct": 0.89, "label": "COMPILING WORLD DETAILS..."},
-		{"nodes": ["LowClouds", "EdgeFog"], "pct": 0.96, "label": "COMPILING ATMOSPHERE & CLOUDS..."},
-	]
-	var saved_vis: Dictionary = {}
-	for st in stages:
-		for n_name in st.nodes:
-			var n: Node3D = main_inst.get_node_or_null(n_name) as Node3D
-			if n != null:
-				saved_vis[n_name] = n.visible
-				n.visible = false
-
-	# Frame 1: Sky dome + UI only
-	_set_progress(0.60, "COMPILING SKY & HANGAR UI...")
-	await tree.process_frame
-
-	# Reveal each shader group one frame at a time so the OS stays responsive
-	for st in stages:
-		for n_name in st.nodes:
-			var n: Node3D = main_inst.get_node_or_null(n_name) as Node3D
-			if n != null and saved_vis.has(n_name):
-				n.visible = bool(saved_vis[n_name])
-		_set_progress(float(st.pct), str(st.label))
-		await tree.process_frame
-
 	_set_progress(1.0, "READY FOR SORTIE")
 	await tree.process_frame
 
 	# Quick crisp fade-out of the splash overlay into the live 60 FPS title screen
 	if is_instance_valid(_root_panel):
 		var tw := create_tween()
-		tw.tween_property(_root_panel, "modulate:a", 0.0, 0.22)
+		tw.tween_property(_root_panel, "modulate:a", 0.0, 0.18)
 		await tw.finished
 
 	queue_free()

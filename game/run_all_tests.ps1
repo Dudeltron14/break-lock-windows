@@ -22,7 +22,7 @@ if (-not $HeadlessOnly) {
 }
 
 Write-Host "======================================================================" -ForegroundColor Cyan
-Write-Host "  URBAN AIR SUPERIORITY - AUTOMATED REGRESSION TEST SUITE" -ForegroundColor Cyan
+Write-Host "  BREAK LOCK - AUTOMATED REGRESSION TEST SUITE" -ForegroundColor Cyan
 Write-Host "======================================================================" -ForegroundColor Cyan
 
 $failed = 0

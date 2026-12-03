@@ -331,6 +331,8 @@ func _init(kind: int = 0) -> void:
 		_build_foxbat_cockpit(shell, dark, trim, light, accent)
 	else:
 		_build_dragon_cockpit(shell, dark, trim, light, accent)
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func add_windshield_drops() -> void:
 	var profile: Dictionary = Interior.PROFILES[cockpit_kind]
@@ -531,6 +533,7 @@ func _build_interceptor_cockpit(shell: Material, dark: Material, trim: Material)
 	# Combiner Glass SubViewport & Emission Material
 	hud_subviewport = SubViewport.new()
 	hud_subviewport.name = "HUD_SubViewport"
+	hud_subviewport.disable_3d = true
 	hud_subviewport.size = Vector2i(512, 384)
 	hud_subviewport.transparent_bg = true
 	hud_subviewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS

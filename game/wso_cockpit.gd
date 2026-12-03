@@ -23,6 +23,7 @@ var right_canvas: WSORightCanvas
 var pilot_helmet_pivot: Node3D
 var _time_elapsed: float = 0.0
 var _mfd_accum: float = 0.0
+var _mfd_rr_idx: int = 0
 
 # ------------------------------------------------------------------------------
 # SUBVIEWPORT 2D MFD CANVASES
@@ -249,6 +250,7 @@ func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, rot_deg: Vector3, mat: 
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
 
@@ -263,13 +265,15 @@ func _add_cyl(parent: Node3D, r: float, h: float, pos: Vector3, rot_deg: Vector3
 	mi.material_override = mat
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	return mi
 
 func _make_mfd_viewport(canvas: Control, vp_size: Vector2i) -> SubViewport:
 	var vp := SubViewport.new()
 	vp.size = vp_size
-	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	vp.disable_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 	vp.transparent_bg = false
 	vp.add_child(canvas)
 	add_child(vp)
@@ -299,6 +303,7 @@ func _add_mfd_screen(parent: Node3D, w: float, h: float, pos: Vector3, rot_deg: 
 	screen.mesh = quad
 	screen.material_override = smat
 	screen.position = Vector3(0.0, 0.0, 0.004)
+	screen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(screen)
 
 	# Tactical OSB bezel buttons (4 per edge)
@@ -556,6 +561,8 @@ func _build_rear_cockpit() -> void:
 	light.omni_range = 1.8
 	light.position = Vector3(0.0, 1.52, 1.05)
 	add_child(light)
+	for mi in find_children("*", "MeshInstance3D", true, false):
+		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func update_wso_cockpit(data: Dictionary, delta: float) -> void:
 	_time_elapsed += delta
@@ -569,18 +576,20 @@ func update_wso_cockpit(data: Dictionary, delta: float) -> void:
 			-roll_deg * 0.12
 		)
 	_mfd_accum += delta
-	if _mfd_accum < 0.05:
+	var mfd_interval := 0.05 if OS.has_feature("web") else 0.033
+	if _mfd_accum < mfd_interval:
 		return
 	_mfd_accum = 0.0
-	if upper_canvas:
-		upper_canvas.data = data
-		upper_canvas.queue_redraw()
-	if center_canvas:
-		center_canvas.data = data
-		center_canvas.queue_redraw()
-	if left_canvas:
-		left_canvas.data = data
-		left_canvas.queue_redraw()
-	if right_canvas:
-		right_canvas.data = data
-		right_canvas.queue_redraw()
+	# Stagger-render 1 lightweight 2D SubViewport per tick instead of 4 full viewports every frame (huge WebGL 2 FPS boost!)
+	var pairs := [
+		[upper_canvas, upper_vp],
+		[center_canvas, center_vp],
+		[left_canvas, left_vp],
+		[right_canvas, right_vp],
+	]
+	var p: Array = pairs[_mfd_rr_idx % 4]
+	_mfd_rr_idx = (_mfd_rr_idx + 1) % 4
+	if p[0] and p[1]:
+		p[0].data = data
+		p[0].queue_redraw()
+		(p[1] as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE

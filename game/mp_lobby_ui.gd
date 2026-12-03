@@ -17,6 +17,8 @@ signal leave_lobby_requested
 var _header_title: Label
 var _header_sub: Label
 var _share_label: Label
+var _copy_invite_btn: Button
+var _invite_url: String = ""
 var _map_value: Label
 var _map_select: OptionButton
 var _map_ids: Array[String] = []
@@ -103,12 +105,23 @@ func _build_ui() -> void:
 	_header_sub.add_theme_color_override("font_color", Color("b8d0e4"))
 	hleft.add_child(_header_sub)
 
+	var hright := HBoxContainer.new()
+	hright.add_theme_constant_override("separation", 10)
+	hrow.add_child(hright)
+
 	_share_label = Label.new()
 	_share_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_share_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_share_label.add_theme_font_size_override("font_size", 13)
+	_share_label.add_theme_font_size_override("font_size", 15)
 	_share_label.add_theme_color_override("font_color", Color("ffdf80"))
-	hrow.add_child(_share_label)
+	hright.add_child(_share_label)
+
+	_copy_invite_btn = Button.new()
+	_copy_invite_btn.text = "COPY INVITE LINK"
+	_copy_invite_btn.custom_minimum_size = Vector2(160, 34)
+	_copy_invite_btn.visible = false
+	_copy_invite_btn.pressed.connect(_on_copy_invite_pressed)
+	hright.add_child(_copy_invite_btn)
 
 	# Main 2-column body: Left = Mission, Aircraft & Squadron Chat | Right = Connected Pilots Roster
 	var body := HBoxContainer.new()
@@ -467,6 +480,28 @@ func populate_maps(map_ids: Array[String], map_labels: Array[String]) -> void:
 
 func set_dossier(_text: String) -> void:
 	pass
+
+func set_invite_url(url: String) -> void:
+	_invite_url = url.strip_edges()
+	if _copy_invite_btn:
+		_copy_invite_btn.visible = not _invite_url.is_empty()
+		_copy_invite_btn.text = "COPY INVITE LINK"
+
+func _on_copy_invite_pressed() -> void:
+	if _invite_url.is_empty():
+		return
+	DisplayServer.clipboard_set(_invite_url)
+	if OS.has_feature("web") and ClassDB.class_exists(&"JavaScriptBridge"):
+		var esc := _invite_url.replace("\\", "\\\\").replace("'", "\\'")
+		JavaScriptBridge.eval("if(navigator.clipboard){navigator.clipboard.writeText('%s').catch(()=>{});}" % esc)
+	if _copy_invite_btn:
+		_copy_invite_btn.text = "COPIED!"
+		var tw := create_tween()
+		tw.tween_interval(1.8)
+		tw.tween_callback(func():
+			if is_instance_valid(_copy_invite_btn):
+				_copy_invite_btn.text = "COPY INVITE LINK"
+		)
 
 func update_lobby(
 	is_host: bool,

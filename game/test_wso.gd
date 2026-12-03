@@ -295,8 +295,11 @@ func _run() -> void:
 	# 13. Cannon Tracer Visual Revamp & Ground Target Armor vs Guns/Cannons
 	if main_scene._proj_assets.is_empty():
 		main_scene._ensure_proj_assets()
-	if main_scene._proj_assets.m_cannon.top_radius > 0.03:
-		_fail("Cannon mesh is still a fat tube (top_radius=%.3f)" % main_scene._proj_assets.m_cannon.top_radius)
+	var cannon_mesh = main_scene._proj_assets.m_cannon
+	if cannon_mesh is CylinderMesh and cannon_mesh.top_radius > 0.03:
+		_fail("Cannon mesh is still a fat tube (top_radius=%.3f)" % cannon_mesh.top_radius)
+	elif cannon_mesh is QuadMesh and cannon_mesh.size.x > 1.5:
+		_fail("Cannon billboard tracer is too wide (width=%.3f)" % cannon_mesh.size.x)
 	main_scene.active_game_mode = main_scene.GameMode.ATTACK_DEFEND
 	main_scene.winner_id = 0
 	main_scene.attack_defend_targets = {
