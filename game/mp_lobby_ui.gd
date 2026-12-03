@@ -117,8 +117,19 @@ func _build_ui() -> void:
 	hright.add_child(_share_label)
 
 	_copy_invite_btn = Button.new()
-	_copy_invite_btn.text = "COPY ROOM CODE"
-	_copy_invite_btn.custom_minimum_size = Vector2(160, 34)
+	_copy_invite_btn.name = "RoomCodeCopyButton"
+	_copy_invite_btn.text = ""
+	_copy_invite_btn.tooltip_text = "Click to copy Room Code to clipboard"
+	_copy_invite_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_copy_invite_btn.custom_minimum_size = Vector2(210, 38)
+	_copy_invite_btn.add_theme_font_size_override("font_size", 16)
+	_copy_invite_btn.add_theme_color_override("font_color", Color("ffdf80"))
+	_copy_invite_btn.add_theme_color_override("font_hover_color", Color("fff9ed"))
+	var rc_normal := _panel_style(Color(0.08, 0.14, 0.21, 0.96), Color("efc87f"), 2, 6, 8)
+	var rc_hover := _panel_style(Color(0.14, 0.24, 0.34, 0.98), Color("fff2cc"), 2, 6, 8)
+	_copy_invite_btn.add_theme_stylebox_override("normal", rc_normal)
+	_copy_invite_btn.add_theme_stylebox_override("hover", rc_hover)
+	_copy_invite_btn.add_theme_stylebox_override("pressed", rc_hover)
 	_copy_invite_btn.visible = false
 	_copy_invite_btn.pressed.connect(_on_copy_invite_pressed)
 	hright.add_child(_copy_invite_btn)
@@ -481,23 +492,33 @@ func populate_maps(map_ids: Array[String], map_labels: Array[String]) -> void:
 func set_dossier(_text: String) -> void:
 	pass
 
-func set_invite_url(url: String) -> void:
-	_invite_url = url.strip_edges()
+func set_invite_url(code_or_url: String) -> void:
+	var raw := code_or_url.strip_edges()
+	# Always extract just the Room Code if a full URL was ever passed
+	var q_idx := raw.find("room=")
+	if q_idx >= 0:
+		raw = raw.substr(q_idx + 5).split("&")[0].strip_edges().to_upper()
+	_invite_url = raw.to_upper()
 	if _copy_invite_btn:
-		_copy_invite_btn.visible = not _invite_url.is_empty()
-		_copy_invite_btn.text = "COPY ROOM CODE"
+		var has_code := not _invite_url.is_empty()
+		_copy_invite_btn.visible = has_code
+		if _share_label:
+			_share_label.visible = not has_code
+		if has_code:
+			_copy_invite_btn.text = "ROOM CODE: %s  [CLICK TO COPY]" % _invite_url
 
 func _on_copy_invite_pressed() -> void:
 	if _invite_url.is_empty():
 		return
 	DisplayServer.clipboard_set(_invite_url)
 	if _copy_invite_btn:
-		_copy_invite_btn.text = "COPIED!"
+		var code_snap := _invite_url
+		_copy_invite_btn.text = "COPIED: %s" % code_snap
 		var tw := create_tween()
 		tw.tween_interval(1.8)
 		tw.tween_callback(func():
-			if is_instance_valid(_copy_invite_btn):
-				_copy_invite_btn.text = "COPY ROOM CODE"
+			if is_instance_valid(_copy_invite_btn) and _invite_url == code_snap:
+				_copy_invite_btn.text = "ROOM CODE: %s  [CLICK TO COPY]" % _invite_url
 		)
 
 func update_lobby(
@@ -524,6 +545,7 @@ func update_lobby(
 		"Select your airframe and chat while waiting for the host to launch the match."
 	)
 	_share_label.text = share_info
+	_share_label.visible = _invite_url.is_empty()
 	_map_select.visible = is_host
 	_map_value.visible = not is_host
 	_map_value.text = map_label.to_upper()

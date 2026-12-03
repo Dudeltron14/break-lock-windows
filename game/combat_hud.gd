@@ -2355,7 +2355,7 @@ func _draw_gear_indicator(vp_size: Vector2) -> void:
 		var card_w := 340.0
 		var card_h := 56.0
 		var crect := Rect2((vp_size.x - card_w) * 0.5, vp_size.y * 0.17, card_w, card_h)
-		var sec_rem: float = maxf(0.0, (1.0 - clampf(rearm_p, 0.0, 1.0)) * 8.0)
+		var sec_rem: float = maxf(0.0, (1.0 - clampf(rearm_p, 0.0, 1.0)) * 7.0)
 		var pulse_a: float = 0.85 + 0.15 * sin(time_elapsed * 5.0)
 		draw_rect(crect, Color(0.015, 0.055, 0.08, 0.90))
 		draw_rect(crect, Color(0.24, 0.96, 0.58, pulse_a), false, 1.8)

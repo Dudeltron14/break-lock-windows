@@ -34,7 +34,8 @@ const GEAR_DEPLOY_SECONDS := 1.4
 const GEAR_GROUND_CLEARANCE := 1.15
 const GEAR_MAX_SAFE_SPEED := 135.0 # ~302 mph
 const GEAR_MAX_SINK_RATE := 20.0   # m/s downward sink tolerance on touchdown
-const AIRFIELD_REARM_SECONDS := 6.5
+const AIRFIELD_REARM_SECONDS := 7.0
+const RUNWAY_CUTSCENE_SECONDS := 6.5
 const ARCADE_REGEN_DELAY := 8.0
 const ARCADE_REGEN_HP_PER_SEC := 8.0
 
@@ -738,6 +739,7 @@ var _aaa_flak_puffs: Array[Dictionary] = []
 var _awacs_tankers: Array[Dictionary] = []
 var _awacs_root: Node3D = null
 var service_cutscene: Node3D = null
+var _runway_cutscene_done: bool = false
 var _air_refuel_tanker_idx: int = -1
 var _air_refuel_cooldown: float = 0.0
 var _sam_batteries: Array[Dictionary] = []
@@ -1007,8 +1009,12 @@ func _close_video_settings() -> void:
         video_overlay.hide()
     if _video_return_to_pause and pause_menu and local_id > 0 and not leaving:
         pause_menu.show()
-    else:
+    elif controller_panel and controller_panel.is_visible_in_tree():
         _restore_controller_focus("TabVideo")
+    elif menu and menu.visible:
+        var vbtn := menu.get_node_or_null("Actions/VideoAudioSettings") as Control
+        if vbtn:
+            vbtn.grab_focus()
 
 func _settings_overlay_open() -> bool:
     return kbm_overlay.is_visible_in_tree() or video_overlay.is_visible_in_tree()
@@ -3784,7 +3790,7 @@ func _make_ui() -> void:
     pause_input_button.custom_minimum_size = Vector2(0, 42)
     _flow_button(pause_menu, "KbmKeybinds", "KEYBOARD & MOUSE KEYBINDS", func(): _open_kbm_keybinds(true))
     (pause_menu.get_node("KbmKeybinds") as Button).custom_minimum_size = Vector2(0, 42)
-    _flow_button(pause_menu, "VideoSettings", "VIDEO SETTINGS", func(): _open_video_settings(true))
+    _flow_button(pause_menu, "VideoSettings", "VIDEO & AUDIO SETTINGS", func(): _open_video_settings(true))
     (pause_menu.get_node("VideoSettings") as Button).custom_minimum_size = Vector2(0, 42)
     var leave_rule := ColorRect.new()
     leave_rule.custom_minimum_size = Vector2(0, 1)
@@ -3808,6 +3814,17 @@ func _make_ui() -> void:
     leave_btn.add_theme_stylebox_override("normal", leave_normal)
     leave_btn.add_theme_stylebox_override("hover", leave_hover)
     leave_btn.add_theme_stylebox_override("pressed", leave_hover)
+    _flow_button(pause_menu, "QuitDesktop", "QUIT TO DESKTOP", func():
+        if leaving:
+            return
+        await _leave_flight()
+        get_tree().quit()
+    )
+    var pause_quit_btn := pause_menu.get_node("QuitDesktop") as Button
+    pause_quit_btn.custom_minimum_size = Vector2(0, 40)
+    pause_quit_btn.add_theme_stylebox_override("normal", leave_normal.duplicate())
+    pause_quit_btn.add_theme_stylebox_override("hover", leave_hover.duplicate())
+    pause_quit_btn.add_theme_stylebox_override("pressed", leave_hover.duplicate())
     pause_menu.hide()
 
     kbm_overlay = PanelContainer.new()
@@ -3839,8 +3856,8 @@ func _make_ui() -> void:
     video_overlay.set_anchors_preset(Control.PRESET_CENTER)
     video_overlay.offset_left = -350
     video_overlay.offset_right = 350
-    video_overlay.offset_top = -290
-    video_overlay.offset_bottom = 290
+    video_overlay.offset_top = -315
+    video_overlay.offset_bottom = 315
     video_overlay.add_theme_stylebox_override("panel", kbm_style.duplicate())
     layer.add_child(video_overlay)
     video_overlay.visibility_changed.connect(func(): flight_backdrop.visible = pause_menu.visible or (kbm_overlay != null and kbm_overlay.visible) or video_overlay.visible)
@@ -3852,23 +3869,43 @@ func _make_ui() -> void:
     video_overlay.hide()
     var mast := VBoxContainer.new()
     mast.name = "Mast"
-    mast.visible = false
+    mast.anchor_left = 1.0
+    mast.anchor_right = 1.0
+    mast.anchor_top = 0.0
+    mast.anchor_bottom = 0.0
+    mast.offset_left = -540
+    mast.offset_right = -56
+    mast.offset_top = 18
+    mast.offset_bottom = 176
+    mast.mouse_filter = Control.MOUSE_FILTER_IGNORE
     menu.add_child(mast)
+    var logo_path := "res://textures/break_lock_logo.png"
+    if ResourceLoader.exists(logo_path):
+        var logo_rect := TextureRect.new()
+        logo_rect.name = "GameLogo"
+        logo_rect.texture = load(logo_path)
+        logo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+        logo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+        logo_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+        logo_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
+        logo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+        mast.add_child(logo_rect)
     var actions := VBoxContainer.new()
     actions.name = "Actions"
     actions.anchor_left = 1.0
     actions.anchor_right = 1.0
-    actions.anchor_top = 0.22
-    actions.anchor_bottom = 0.22
+    actions.anchor_top = 0.0
+    actions.anchor_bottom = 0.0
     actions.offset_left = -540
     actions.offset_right = -56
-    actions.add_theme_constant_override("separation", 8)
+    actions.offset_top = 184
+    actions.add_theme_constant_override("separation", 5)
     menu.add_child(actions)
     var play_button := Button.new()
     play_button.name = "PlayRace"
     play_button.text = "SINGLEPLAYER"
     play_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    play_button.custom_minimum_size.y = 52
+    play_button.custom_minimum_size.y = 44
     play_button.pressed.connect(func():
         _launch_mode = "singleplayer"
         _open_map()
@@ -3878,7 +3915,7 @@ func _make_ui() -> void:
     mp_button.name = "Multiplayer"
     mp_button.text = "MULTIPLAYER"
     mp_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    mp_button.custom_minimum_size.y = 52
+    mp_button.custom_minimum_size.y = 44
     mp_button.pressed.connect(func():
         _launch_mode = "multiplayer"
         _open_mp_choice()
@@ -3888,10 +3925,10 @@ func _make_ui() -> void:
     solo_wso_btn.name = "SoloWso"
     solo_wso_btn.text = "SOLO WSO (AI PILOT)"
     solo_wso_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    solo_wso_btn.custom_minimum_size.y = 46
+    solo_wso_btn.custom_minimum_size.y = 38
     solo_wso_btn.pressed.connect(_start_solo_wso_match)
     actions.add_child(solo_wso_btn)
-    _flow_label(actions, "HANGAR & TOOLS", 14)
+    _flow_label(actions, "HANGAR & TOOLS", 12)
 
     # Bottom-left Pilot Callsign / Username card on launch screen (click-focused so PlayRace keeps initial focus)
     var profile_card := PanelContainer.new()
@@ -4249,7 +4286,7 @@ func _make_ui() -> void:
     help_button.name = "FlightManual"
     help_button.text = "FLIGHT & COMBAT MANUAL"
     help_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    help_button.custom_minimum_size.y = 42
+    help_button.custom_minimum_size.y = 36
     help_button.pressed.connect(func():
         manual_panel.select_chapter(0)
         _show_step("ManualScreen", manual_panel.find_child("Chapter_0", true, false) as Control)
@@ -4260,7 +4297,9 @@ func _make_ui() -> void:
     controller_panel.hide()
     flow.add_child(controller_panel)
     var sync_controller_focus := func():
-        controller_panel.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if _settings_overlay_open() else Control.FOCUS_BEHAVIOR_INHERITED
+        var focus_mode_val := Control.FOCUS_BEHAVIOR_DISABLED if _settings_overlay_open() else Control.FOCUS_BEHAVIOR_INHERITED
+        menu.focus_behavior_recursive = focus_mode_val
+        controller_panel.focus_behavior_recursive = focus_mode_val
     kbm_overlay.visibility_changed.connect(sync_controller_focus)
     video_overlay.visibility_changed.connect(sync_controller_focus)
     controller_panel.back_requested.connect(_back_to_title)
@@ -4272,13 +4311,18 @@ func _make_ui() -> void:
         if menu and menu.visible and local_id <= 0 and not connecting and not map_loading and not _settings_overlay_open():
             _show_step("ControllerScreen", controller_panel.get_node("Device"))
     )
+    var video_audio_btn := Button.new()
+    video_audio_btn.name = "VideoAudioSettings"
+    video_audio_btn.text = "VIDEO & AUDIO SETTINGS"
+    video_audio_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+    video_audio_btn.custom_minimum_size.y = 36
+    video_audio_btn.pressed.connect(func(): _open_video_settings(false))
     var controller_button := Button.new()
     controller_button.name = "ControllerSetup"
-    controller_button.text = "SETTINGS & CONTROLS"
+    controller_button.text = "CONTROLS & KEYBINDS"
     controller_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    controller_button.custom_minimum_size.y = 42
+    controller_button.custom_minimum_size.y = 36
     controller_button.pressed.connect(func(): _show_step("ControllerScreen", controller_panel.get_node("Device")))
-    actions.add_child(controller_button)
 
     progression = ProgressionScript.new()
     collection_screen = load("res://collection_screen.gd").new()
@@ -4346,7 +4390,7 @@ func _make_ui() -> void:
     col_btn.name = "Collection"
     col_btn.text = "COLLECTION & SKINS"
     col_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    col_btn.custom_minimum_size.y = 42
+    col_btn.custom_minimum_size.y = 36
     col_btn.pressed.connect(_open_collection_screen)
     actions.add_child(col_btn)
 
@@ -4354,7 +4398,7 @@ func _make_ui() -> void:
     ach_btn.name = "Achievements"
     ach_btn.text = "ACHIEVEMENTS"
     ach_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    ach_btn.custom_minimum_size.y = 42
+    ach_btn.custom_minimum_size.y = 36
     ach_btn.pressed.connect(_open_achievements_screen)
     actions.add_child(ach_btn)
 
@@ -4384,18 +4428,28 @@ func _make_ui() -> void:
     edit_button.name = "CourseEditor"
     edit_button.text = "COURSE EDITOR"
     edit_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    edit_button.custom_minimum_size.y = 38
+    edit_button.custom_minimum_size.y = 36
     edit_button.pressed.connect(func(): editor.open_editor())
     actions.add_child(edit_button)
+    _flow_label(actions, "SYSTEM", 12)
+    actions.add_child(video_audio_btn)
+    actions.add_child(controller_button)
     var quit_button := Button.new()
-    quit_button.text = "QUIT"
+    quit_button.name = "QuitDesktop"
+    quit_button.text = "QUIT TO DESKTOP"
     quit_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    quit_button.custom_minimum_size.y = 42
+    quit_button.custom_minimum_size.y = 38
+    var quit_normal := leave_normal.duplicate() as StyleBoxFlat
+    quit_normal.bg_color = Color(0.20, 0.07, 0.08, 0.88)
+    var quit_hover := leave_hover.duplicate() as StyleBoxFlat
+    quit_button.add_theme_stylebox_override("normal", quit_normal)
+    quit_button.add_theme_stylebox_override("hover", quit_hover)
+    quit_button.add_theme_stylebox_override("pressed", quit_hover)
     quit_button.pressed.connect(func(): get_tree().quit())
     actions.add_child(quit_button)
     var version_lbl := Label.new()
     version_lbl.name = "VersionLabel"
-    version_lbl.text = "BREAK LOCK  ·  v0.3 (Windows Forward+)"
+    version_lbl.text = "BREAK LOCK  ·  v0.4 (Windows Forward+)"
     version_lbl.anchor_left = 0.0
     version_lbl.anchor_right = 0.0
     version_lbl.anchor_top = 1.0
@@ -4802,6 +4856,7 @@ func _back_to_title() -> void:
     flow.anchor_bottom = 0.95
     flow.offset_bottom = 0.0
     flow.hide()
+    menu.get_node("Mast").show()
     menu.get_node("Actions").show()
     menu.get_node("Actions/PlayRace").grab_focus()
 
@@ -5177,12 +5232,16 @@ func _process(delta: float) -> void:
     if service_cutscene and cam_host_id > 0 and visuals.has(cam_host_id):
         var lv_cs: Dictionary = visuals[cam_host_id]
         var lv_node: Node3D = lv_cs.get("node")
+        var lv_rearm_p: float = float(lv_cs.get("rearm_progress", 0.0))
+        if lv_rearm_p <= 0.005:
+            _runway_cutscene_done = false
         # Auto-trigger Runway Rearm/Repair Monster Hunter Cutscene when local plane begins servicing
-        if not service_cutscene.active and session_phase == SessionPhase.IN_MATCH and not bool(lv_cs.get("destroyed", false)):
-            if float(lv_cs.get("rearm_progress", 0.0)) > 0.005 and is_instance_valid(lv_node):
-                service_cutscene.start_runway_cutscene(lv_node, int(lv_cs.get("type", 0)), AIRFIELD_REARM_SECONDS)
+        if not service_cutscene.active and not _runway_cutscene_done and session_phase == SessionPhase.IN_MATCH and not bool(lv_cs.get("destroyed", false)):
+            if lv_rearm_p > 0.005 and is_instance_valid(lv_node):
+                service_cutscene.start_runway_cutscene(lv_node, int(lv_cs.get("type", 0)), RUNWAY_CUTSCENE_SECONDS)
+                service_cutscene.elapsed = clampf(lv_rearm_p * AIRFIELD_REARM_SECONDS, 0.0, RUNWAY_CUTSCENE_SECONDS * 0.5)
         if service_cutscene.active:
-            var runway_ended: bool = service_cutscene.mode == "runway" and float(lv_cs.get("rearm_progress", 0.0)) <= 0.005
+            var runway_ended: bool = service_cutscene.mode == "runway" and lv_rearm_p <= 0.005
             if bool(lv_cs.get("destroyed", false)) or session_phase != SessionPhase.IN_MATCH or runway_ended:
                 service_cutscene.stop_cutscene()
                 if camera and is_instance_valid(camera):
@@ -5227,9 +5286,12 @@ func _process(delta: float) -> void:
                         _apply_camera_visibility()
                         if _is_local_wso() and is_instance_valid(lv_node):
                             lv_node.hide()
-                        if bool(cstate.get("finished", false)) and service_cutscene.mode == "air_refuel":
-                            _air_refuel_tanker_idx = -1
-                            _air_refuel_cooldown = 10.0
+                        if bool(cstate.get("finished", false)):
+                            if service_cutscene.mode == "runway":
+                                _runway_cutscene_done = true
+                            elif service_cutscene.mode == "air_refuel":
+                                _air_refuel_tanker_idx = -1
+                                _air_refuel_cooldown = 10.0
                         if camera and is_instance_valid(camera):
                             camera.near = 5.0
                             camera.fov = configured_fov
@@ -6805,7 +6867,7 @@ func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array,
     if mp_lobby_ui:
         mp_lobby_ui.hide_loading()
         mp_lobby_ui.show()
-        mp_lobby_ui.set_invite_url(_build_room_invite_url())
+        mp_lobby_ui.set_invite_url(active_room_code.strip_edges().to_upper())
         var is_room_host: bool = bool(lobby_peers.get(local_id, {}).get("is_host", false))
         mp_lobby_ui.update_lobby(
             is_room_host,
@@ -9161,7 +9223,7 @@ func _physics_process(delta: float) -> void:
                         tick_s -= 1.0
                         combat_manager.rearm_and_repair_step(id, 1.0 / AIRFIELD_REARM_SECONDS, p)
                     p["_rearm_tick_sec"] = tick_s
-                    if rp >= 1.0 or not combat_manager.needs_rearm_or_repair(id):
+                    if rp >= 1.0:
                         combat_manager.rearm_and_repair(id)
                         p.hp = p.get("max_hp", 100.0)
                         p["rearm_progress"] = 0.0

@@ -2,6 +2,10 @@ extends Control
 
 const MAIN_SCENE_PATH := "res://main.tscn"
 const SPLASH_ART_PATH := "res://textures/splash_art.png"
+const ASSETS_PROBE_PATH := "res://textures/menu_reel.ogv"
+const ASSETS_PACK_PATH := "user://assets_v1.pck"
+const ASSETS_PACK_TMP := "user://assets_v1.pck.tmp"
+const ASSETS_PACK_URL := "https://github.com/Dudeltron14/break-lock-windows/releases/latest/download/BreakLock-Assets.pck"
 const SPLASH_BG_COLOR := Color(0.025, 0.045, 0.08, 1.0)
 const VideoSettingsScript := preload("res://video_settings.gd")
 
@@ -11,6 +15,9 @@ var _main_packed: PackedScene = null
 var _displayed_progress := 0.0
 var _elapsed := 0.0
 var _warming := false
+var _downloading_assets := false
+var _asset_http: HTTPRequest = null
+var _skip_btn: Button = null
 
 var _overlay_layer: CanvasLayer
 var _root_panel: Control
@@ -28,7 +35,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(SPLASH_BG_COLOR)
 	VideoSettingsScript.apply_display_mode_early(get_window(), VideoSettingsScript.load_saved_settings())
 	_build_ui()
-	_queue_loads()
+	_ensure_assets_pack()
 
 func _build_ui() -> void:
 	_overlay_layer = CanvasLayer.new()
@@ -155,6 +162,85 @@ func _build_ui() -> void:
 	_bar_fill.offset_bottom = -2
 	_bar_track.add_child(_bar_fill)
 
+	var skip_row := HBoxContainer.new()
+	skip_row.alignment = BoxContainer.ALIGNMENT_END
+	vbox.add_child(skip_row)
+	_skip_btn = Button.new()
+	_skip_btn.name = "SkipAssetDownload"
+	_skip_btn.text = "SKIP DOWNLOAD (USE BASE AIRCRAFT)"
+	_skip_btn.custom_minimum_size = Vector2(260, 32)
+	_skip_btn.visible = false
+	_skip_btn.pressed.connect(_skip_asset_download)
+	skip_row.add_child(_skip_btn)
+
+func _ensure_assets_pack() -> void:
+	# Already bundled (editor or full build) -> boot immediately
+	if ResourceLoader.exists(ASSETS_PROBE_PATH):
+		_queue_loads()
+		return
+	# Already downloaded on a previous launch -> mount instantly
+	if FileAccess.file_exists(ASSETS_PACK_PATH):
+		var f := FileAccess.open(ASSETS_PACK_PATH, FileAccess.READ)
+		var sz := f.get_length() if f else 0
+		if f:
+			f.close()
+		if sz > 1024 * 1024 and ProjectSettings.load_resource_pack(ASSETS_PACK_PATH, false):
+			_queue_loads()
+			return
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(ASSETS_PACK_PATH))
+	# First launch of slim Windows client -> stream HD skins & menu video pack
+	_downloading_assets = true
+	if _skip_btn:
+		_skip_btn.visible = true
+	_set_progress(0.02, "FIRST-LAUNCH SETUP · DOWNLOADING HD SKINS & VIDEO PACK...")
+	_asset_http = HTTPRequest.new()
+	_asset_http.use_threads = true
+	_asset_http.download_chunk_size = 262144
+	_asset_http.timeout = 0
+	_asset_http.download_file = ASSETS_PACK_TMP
+	add_child(_asset_http)
+	_asset_http.request_completed.connect(_on_assets_download_completed)
+	var err := _asset_http.request(ASSETS_PACK_URL, PackedStringArray(["User-Agent: BreakLock-Windows/0.4"]))
+	if err != OK:
+		_finish_asset_download(false, "OFFLINE — CONTINUING WITH BASE AIRCRAFT...")
+
+func _skip_asset_download() -> void:
+	if not _downloading_assets:
+		return
+	if _asset_http:
+		_asset_http.cancel_request()
+	_finish_asset_download(false, "SKIPPED — CONTINUING WITH BASE AIRCRAFT...")
+
+func _on_assets_download_completed(result: int, response_code: int, _headers: PackedStringArray, _body: PackedByteArray) -> void:
+	if not _downloading_assets:
+		return
+	if result == HTTPRequest.RESULT_SUCCESS and response_code >= 200 and response_code < 300:
+		var tmp_abs := ProjectSettings.globalize_path(ASSETS_PACK_TMP)
+		var dst_abs := ProjectSettings.globalize_path(ASSETS_PACK_PATH)
+		var f := FileAccess.open(ASSETS_PACK_TMP, FileAccess.READ)
+		var sz := f.get_length() if f else 0
+		if f:
+			f.close()
+		if sz > 1024 * 1024:
+			if FileAccess.file_exists(ASSETS_PACK_PATH):
+				DirAccess.remove_absolute(dst_abs)
+			if DirAccess.rename_absolute(tmp_abs, dst_abs) == OK and ProjectSettings.load_resource_pack(ASSETS_PACK_PATH, false):
+				_finish_asset_download(true, "HD ASSET PACK INSTALLED · INITIALIZING FLIGHT SYSTEMS...")
+				return
+	_finish_asset_download(false, "DOWNLOAD UNAVAILABLE — CONTINUING WITH BASE AIRCRAFT...")
+
+func _finish_asset_download(_ok: bool, msg: String) -> void:
+	_downloading_assets = false
+	if _skip_btn:
+		_skip_btn.visible = false
+	if _asset_http:
+		_asset_http.queue_free()
+		_asset_http = null
+	if FileAccess.file_exists(ASSETS_PACK_TMP):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(ASSETS_PACK_TMP))
+	_set_progress(0.05, msg)
+	_queue_loads()
+
 func _queue_loads() -> void:
 	# Maps load strictly on-demand when a match or lobby starts; only load main.tscn here for an instant menu boot.
 	if OS.has_feature("web"):
@@ -188,6 +274,18 @@ func _process(delta: float) -> void:
 		_pulse_dot.color = Color(0.937, 0.784, 0.498, pulse)
 
 	if _warming:
+		return
+
+	if _downloading_assets and _asset_http:
+		var got := _asset_http.get_downloaded_bytes()
+		var total := _asset_http.get_body_size()
+		var got_mb := float(got) / (1024.0 * 1024.0)
+		if total > 0:
+			var tot_mb := float(total) / (1024.0 * 1024.0)
+			var frac := clampf(float(got) / float(total), 0.01, 0.99)
+			_set_progress(frac, "DOWNLOADING HD SKINS & VIDEO PACK (%.1f / %.1f MB)..." % [got_mb, tot_mb])
+		else:
+			_set_progress(0.05 + 0.05 * absf(sin(_elapsed * 2.0)), "DOWNLOADING HD SKINS & VIDEO PACK (%.1f MB)..." % got_mb)
 		return
 
 	var total_weight := 0.0

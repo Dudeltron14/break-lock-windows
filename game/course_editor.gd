@@ -209,6 +209,9 @@ func open_editor() -> void:
     orbit_dragging = false
     world._ensure_terrain_collision()
     world._dismiss_title()
+    if world.combat_hud:
+        world.combat_hud.hide()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     world.status.hide()
     world.camera.projection = Camera3D.PROJECTION_PERSPECTIVE
     world.camera.fov = 65
@@ -520,8 +523,11 @@ func _return_to_title(message: String) -> void:
     hide()
     world._update_race_gates_visibility()
     world.status.hide()
+    if world.combat_hud:
+        world.combat_hud.hide()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     world.menu.show()
+    world._back_to_title()
     world._set_status(message)
     world.camera.fov = world.configured_fov
     world._start_intro()
-    world.menu.get_node("Actions/PlayRace").grab_focus()

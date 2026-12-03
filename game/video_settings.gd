@@ -65,6 +65,8 @@ var _msaa_opt: OptionButton
 var _scale_opt: OptionButton
 var _fov_slider: HSlider
 var _fov_val_label: Label
+var _vol_slider: HSlider
+var _vol_val_label: Label
 var _shadows_chk: CheckBox
 var _ssr_chk: CheckBox
 var _volfog_chk: CheckBox
@@ -88,6 +90,7 @@ static func _default_settings() -> Dictionary:
 		"msaa_idx": 1, # 2x MSAA
 		"render_scale_idx": 2, # 100%
 		"fov": 78.0,
+		"master_volume": 100.0,
 		"shadows": true,
 		"ssr": true,
 		"volumetric_fog": true,
@@ -107,13 +110,13 @@ func _ready() -> void:
 
 func _build_ui() -> void:
 	var title := Label.new()
-	title.text = "VIDEO & DISPLAY SETTINGS"
+	title.text = "VIDEO & AUDIO SETTINGS"
 	title.add_theme_font_size_override("font_size", 22)
 	title.add_theme_color_override("font_color", Color("fff9ed"))
 	add_child(title)
 
 	var sub := Label.new()
-	sub.text = "Switch between Windowed (fixed 16:9 aspect ratio) and Fullscreen, and tune visual quality."
+	sub.text = "Switch between Windowed (fixed 16:9 aspect ratio) and Fullscreen, and tune visual quality & master volume."
 	sub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sub.add_theme_font_size_override("font_size", 13)
 	sub.add_theme_color_override("font_color", Color("b8d0e4"))
@@ -221,6 +224,37 @@ func _build_ui() -> void:
 	_fov_val_label.add_theme_font_size_override("font_size", 14)
 	_fov_val_label.add_theme_color_override("font_color", Color("fff9ed"))
 	fov_row.add_child(_fov_val_label)
+
+	var vol_row := HBoxContainer.new()
+	vol_row.add_theme_constant_override("separation", 12)
+	add_child(vol_row)
+	var vol_lbl := Label.new()
+	vol_lbl.text = "MASTER VOLUME"
+	vol_lbl.custom_minimum_size.x = 200
+	vol_lbl.add_theme_font_size_override("font_size", 14)
+	vol_lbl.add_theme_color_override("font_color", Color("efd19a"))
+	vol_row.add_child(vol_lbl)
+	_vol_slider = HSlider.new()
+	_vol_slider.name = "MasterVolumeSlider"
+	_vol_slider.min_value = 0.0
+	_vol_slider.max_value = 100.0
+	_vol_slider.step = 1.0
+	_vol_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_vol_slider.value_changed.connect(func(val: float):
+		if _vol_val_label:
+			_vol_val_label.text = "MUTE" if val <= 0.5 else ("%d%%" % int(roundf(val)))
+		if _updating_ui:
+			return
+		settings["master_volume"] = val
+		apply_settings(true)
+	)
+	vol_row.add_child(_vol_slider)
+	_vol_val_label = Label.new()
+	_vol_val_label.custom_minimum_size.x = 46
+	_vol_val_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_vol_val_label.add_theme_font_size_override("font_size", 14)
+	_vol_val_label.add_theme_color_override("font_color", Color("fff9ed"))
+	vol_row.add_child(_vol_val_label)
 
 	_shadows_chk = CheckBox.new()
 	_shadows_chk.name = "Shadows"
@@ -344,6 +378,11 @@ func _sync_ui_from_settings() -> void:
 	var fov_val := clampf(float(settings.get("fov", 78.0)), 65.0, 105.0)
 	_fov_slider.value = fov_val
 	_fov_val_label.text = "%d°" % int(roundf(fov_val))
+	if _vol_slider:
+		var vol_val := clampf(float(settings.get("master_volume", 100.0)), 0.0, 100.0)
+		_vol_slider.value = vol_val
+		if _vol_val_label:
+			_vol_val_label.text = "MUTE" if vol_val <= 0.5 else ("%d%%" % int(roundf(vol_val)))
 	_shadows_chk.button_pressed = bool(settings.get("shadows", true))
 	if _ssr_chk:
 		_ssr_chk.button_pressed = bool(settings.get("ssr", true))
@@ -380,8 +419,14 @@ func apply_settings(save: bool = true) -> void:
 	var fixed_aspect := bool(settings.get("fixed_aspect", true))
 	var res: Dictionary = RESOLUTIONS[clampi(int(settings.get("resolution_idx", 1)), 0, RESOLUTIONS.size() - 1)]
 
-	# Engine FPS cap
+	# Engine FPS cap & Master Audio volume
 	Engine.max_fps = maxi(0, int(settings.get("fps_cap", 0)))
+	var vol_pct := clampf(float(settings.get("master_volume", 100.0)), 0.0, 100.0)
+	var master_idx := AudioServer.get_bus_index("Master")
+	if master_idx >= 0:
+		AudioServer.set_bus_mute(master_idx, vol_pct <= 0.5)
+		if vol_pct > 0.5:
+			AudioServer.set_bus_volume_db(master_idx, linear_to_db(vol_pct / 100.0))
 
 	# Viewport MSAA, 3D scale & aspect lock
 	var vp := get_viewport()
