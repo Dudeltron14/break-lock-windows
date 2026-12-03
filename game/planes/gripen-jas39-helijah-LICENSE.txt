@@ -1,0 +1,12 @@
+Saab JAS 39 Gripen Fighter Jet - free 3D model (GLB) from motionmistry.pk
+
+Original model: "JAS39 Gripen" by helijah
+Source: https://sketchfab.com/3d-models/a2b70c2f92af45d18d95f02b60621dbf
+License: Creative Commons Attribution 4.0 (CC BY 4.0) - https://creativecommons.org/licenses/by/4.0/
+
+You may use, modify and share this model, including commercially, as long as you credit the author:
+"JAS39 Gripen" by helijah (https://sketchfab.com/3d-models/a2b70c2f92af45d18d95f02b60621dbf), licensed under CC BY 4.0.
+
+Changes by Motion Mistry: textures converted to WebP and resized for web delivery; geometry unchanged.
+
+Exterior polish derivative: painted seams and fictional markings added; exterior finishes revised; separate stores mesh removed; decorative nozzle liner added. See REPORT.md.

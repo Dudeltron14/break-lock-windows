@@ -1,0 +1,25 @@
+.godot/
+.godot_bin/
+__pycache__/
+*.pyc
+*.log
+/release/*.exe
+/release/*.zip
+# Aleph captures contain restricted Google imagery; never publish them.
+/game/maps/
+/game/textures/stylized_city/palettes.gd
+/game/textures/stylized_city/palettes.json
+/game/textures/stylized_city/palettes.gd.uid
+.agents/
+*.tmp
+godot.bat
+godot.cmd
+python.bat
+python.cmd
+run_tmp.py
+check_godot.py
+search_godot.py
+test_city_shader_empirical_py.py
+test_godot_diag.py
+synthesize_warthog_guns.py
+graphify-out/

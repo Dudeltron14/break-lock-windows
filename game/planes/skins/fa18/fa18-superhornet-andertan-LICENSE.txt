@@ -1,0 +1,10 @@
+F/A-18E/F Super Hornet - free 3D model (GLB) from motionmistry.pk
+
+Original model: "Boeing F/A-18E/F Super Hornet" by andertan
+Source: https://sketchfab.com/3d-models/f71e9fea01e24fea9b1b380161d21d38
+License: Creative Commons Attribution 4.0 (CC BY 4.0) - https://creativecommons.org/licenses/by/4.0/
+
+You may use, modify and share this model, including commercially, as long as you credit the author:
+"Boeing F/A-18E/F Super Hornet" by andertan (https://sketchfab.com/3d-models/f71e9fea01e24fea9b1b380161d21d38), licensed under CC BY 4.0.
+
+Changes by Motion Mistry: textures converted to WebP and resized for web delivery; geometry unchanged.

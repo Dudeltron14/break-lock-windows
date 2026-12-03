@@ -1,0 +1,54 @@
+{
+  "place": "Big Sur coast and Bixby Creek, Monterey County, California",
+  "requested_bbox_lat_lon": {
+    "south": 36.29,
+    "west": -121.975,
+    "north": 36.405,
+    "east": -121.835
+  },
+  "orientation": "+X east, +Y elevation, +Z south; mesh origin at horizontal center",
+  "units": "meters; Godot 1 unit = 1 meter",
+  "ground_scale_cos_latitude": 0.805437207838998,
+  "source_raster": "C:\\Users\\Noah\\Documents\\Crafty Codes\\3D Game Dev\\evaluation-artifacts\\flight-race\\terrain\\aleph-20261105T172426Z-6lo9tjxg\\terrain.tif",
+  "source_crs": "EPSG:3857",
+  "source_pixel_size_projected_m": 19.109257071294063,
+  "source_nodata": -32768,
+  "source_dem_elevation_min_max_m": [
+    -117,
+    952
+  ],
+  "grid": [
+    408,
+    417
+  ],
+  "sample_step_source_pixels": 2,
+  "cropped_pixel_bounds_inclusive": [
+    100,
+    373,
+    914,
+    1205
+  ],
+  "actual_width_m": 12528.5234375,
+  "actual_depth_m": 12805.5673828125,
+  "min_y_m": 0.0,
+  "max_y_m": 952.0,
+  "vertices": 171782,
+  "triangles": 341916,
+  "skirt_width_m": 500,
+  "skirt_outer_y_m": 0,
+  "mesh_width_m": 13528.5234375,
+  "mesh_depth_m": 13805.5673828125,
+  "modification": "Source open-water pixels include negative bathymetry and a +1 m sentinel; all DEM values <=1 m flattened to sea-level y=0 (also flattens any 1-m land). Land above 1 m retains DEM altitude. 2-pixel native subsampling; no vertical exaggeration. Horizontal EPSG:3857 spacing corrected using cos(center latitude). A continuous 500 m schematic perimeter ring tapers DEM boundary heights to sea level; original sampled DEM positions and mapped overlay coordinates are unchanged.",
+  "source_urls": [
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/660/1602.tif",
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/661/1602.tif",
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/660/1603.tif",
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/661/1603.tif",
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/660/1604.tif",
+    "https://elevation-tiles-prod.s3.amazonaws.com/geotiff/12/661/1604.tif"
+  ],
+  "attribution": "Terrain Tiles was accessed on 2026-11-05 from https://registry.opendata.aws/terrain-tiles/. United States 3DEP (formerly NED) and global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration (offshore source uncertain).",
+  "attribution_reference": "https://github.com/tilezen/joerd/blob/master/docs/attribution.md",
+  "aws_registry": "https://registry.opendata.aws/terrain-tiles/",
+  "limitations": "Terrain-only blockout; the added perimeter is a schematic sea-level taper, not surveyed geography or additional DEM coverage. No roads, bridge, structures, imagery, coastline vector, or collision mesh. Source dataset mix per pixel and elevation accuracy not verified. Not for navigation."
+}

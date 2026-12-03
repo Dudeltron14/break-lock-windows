@@ -1,0 +1,16 @@
+{
+  "mapped_roads": 239,
+  "mapped_buildings": 169,
+  "schematic_height_buildings": 169,
+  "tagged_height_buildings": 0,
+  "skipped_bridges": 18,
+  "skipped_outside_or_invalid": 1,
+  "road_triangles": 13290,
+  "trail_triangles": 9438,
+  "wall_triangles": 2014,
+  "roof_triangles": 669,
+  "source_url": "https://download.geofabrik.de/north-america/us/california/norcal-latest.osm.pbf",
+  "osm_data_at": "2026-11-03T21:24:23Z",
+  "attribution": "\u00a9 OpenStreetMap contributors (ODbL), extract via Geofabrik and Aleph; mapped footprint/road coordinates, inferred appearance and untagged building heights.",
+  "limitations": "No survey-grade road grades, building heights or bridge deck/supports; bridges skipped. Visual only, no collider, no mapped imagery. Coordinates follow the source DEM at ~31 m resolution."
+}
