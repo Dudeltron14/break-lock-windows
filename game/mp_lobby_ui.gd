@@ -117,7 +117,7 @@ func _build_ui() -> void:
 	hright.add_child(_share_label)
 
 	_copy_invite_btn = Button.new()
-	_copy_invite_btn.text = "COPY INVITE LINK"
+	_copy_invite_btn.text = "COPY ROOM CODE"
 	_copy_invite_btn.custom_minimum_size = Vector2(160, 34)
 	_copy_invite_btn.visible = false
 	_copy_invite_btn.pressed.connect(_on_copy_invite_pressed)
@@ -485,22 +485,19 @@ func set_invite_url(url: String) -> void:
 	_invite_url = url.strip_edges()
 	if _copy_invite_btn:
 		_copy_invite_btn.visible = not _invite_url.is_empty()
-		_copy_invite_btn.text = "COPY INVITE LINK"
+		_copy_invite_btn.text = "COPY ROOM CODE"
 
 func _on_copy_invite_pressed() -> void:
 	if _invite_url.is_empty():
 		return
 	DisplayServer.clipboard_set(_invite_url)
-	if OS.has_feature("web") and ClassDB.class_exists(&"JavaScriptBridge"):
-		var esc := _invite_url.replace("\\", "\\\\").replace("'", "\\'")
-		JavaScriptBridge.eval("if(navigator.clipboard){navigator.clipboard.writeText('%s').catch(()=>{});}" % esc)
 	if _copy_invite_btn:
 		_copy_invite_btn.text = "COPIED!"
 		var tw := create_tween()
 		tw.tween_interval(1.8)
 		tw.tween_callback(func():
 			if is_instance_valid(_copy_invite_btn):
-				_copy_invite_btn.text = "COPY INVITE LINK"
+				_copy_invite_btn.text = "COPY ROOM CODE"
 		)
 
 func update_lobby(

@@ -340,7 +340,7 @@ var mp_room_code_edit: LineEdit = null
 var mp_host_mode_select: OptionButton = null
 var mp_host_port_spin: SpinBox = null
 var mp_host_bind_edit: LineEdit = null
-const DEFAULT_LOBBY_ORIGIN := "https://play.dudeltron14.win"
+const DEFAULT_LOBBY_ORIGIN := "https://rooms.dudeltron14.win"
 const LOBBY_URL_CFG_PATH := "user://lobby_server_url.cfg"
 var active_room_code: String = ""
 var _lobby_origin: String = ""
@@ -809,9 +809,7 @@ func _ws_url_for_room(origin: String, code: String) -> String:
     return "%s/ws/%s" % [ws_base, code.strip_edges().to_upper()]
 
 func _build_room_invite_url() -> String:
-    if active_room_code.is_empty():
-        return ""
-    return "%s/?room=%s" % [_detect_lobby_origin(), active_room_code]
+    return active_room_code.strip_edges().to_upper()
 
 func _is_remote_human(pid: int) -> bool:
     if pid <= 1 or bot_instances.has(pid):
@@ -3982,9 +3980,9 @@ func _make_ui() -> void:
     flow.add_child(flow_status)
     var mp_choice := _flow_screen(flow, "MpChoiceScreen")
     _flow_label(mp_choice, "MULTIPLAYER", 25)
-    _flow_label(mp_choice, "CROSS-PLAY ROOM (WEB + WINDOWS)", 15)
-    _flow_label(mp_choice, "Create a room to get a 5-character Room Code & web invite link, or enter a friend's Room Code to join across Browser & Windows.", 13)
-    _flow_button(mp_choice, "CreateRoom", "CREATE CROSS-PLAY ROOM", func():
+    _flow_label(mp_choice, "ONLINE ROOM (ROOM CODE)", 15)
+    _flow_label(mp_choice, "Create a private online room to get a 5-character Room Code for friends, or enter a friend's code to join.", 13)
+    _flow_button(mp_choice, "CreateRoom", "CREATE ONLINE ROOM", func():
         _launch_mode = "mp_room"
         _room_create_via_api()
     )
@@ -4004,8 +4002,8 @@ func _make_ui() -> void:
     _flow_button(mp_choice, "Back", "BACK TO TITLE", _back_to_title)
 
     var mp_room_join := _flow_screen(flow, "MpRoomJoinScreen")
-    _flow_label(mp_room_join, "JOIN CROSS-PLAY ROOM", 23)
-    _flow_label(mp_room_join, "Enter the 5-character Room Code shared by a Web or Windows host.", 14)
+    _flow_label(mp_room_join, "JOIN ONLINE ROOM", 23)
+    _flow_label(mp_room_join, "Enter the 5-character Room Code shared by your host.", 14)
     _flow_label(mp_room_join, "ROOM CODE", 14)
     mp_room_code_edit = LineEdit.new()
     mp_room_code_edit.name = "RoomCodeEdit"
