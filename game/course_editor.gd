@@ -1,6 +1,7 @@
 extends Control
 
 const CityMaps = preload("res://city_maps.gd")
+const CourseStorage = preload("res://course_storage.gd")
 
 var world: Node3D
 var original: Array[Vector3] = []
@@ -8,7 +9,9 @@ var selected := -1
 var moving := false
 var marker_layer: Control
 var map_select: OptionButton
+var slot_select: OptionButton
 var _switching_map := false
+var _switching_slot := false
 var list: ItemList
 var height: SpinBox
 var hint: Label
@@ -65,6 +68,15 @@ func setup(scene: Node3D, shared_theme: Theme) -> void:
         map_select.set_item_metadata(i, CityMaps.IDS[i])
     map_select.item_selected.connect(_on_map_selected)
     column.add_child(map_select)
+    column.add_child(_label("COURSE SLOT", 12, Color("efc87f")))
+    slot_select = OptionButton.new()
+    slot_select.name = "EditorSlotSelect"
+    slot_select.custom_minimum_size.y = 28
+    for i in CourseStorage.SLOTS.size():
+        slot_select.add_item(CourseStorage.SLOT_LABELS[i], i)
+        slot_select.set_item_metadata(i, CourseStorage.SLOTS[i])
+    slot_select.item_selected.connect(_on_slot_selected)
+    column.add_child(slot_select)
     column.add_child(_label("3D VIEW  ·  MMB orbit  ·  Shift+MMB pan\nWheel zoom  ·  F frame  ·  G move  ·  Del delete", 13, Color("c4d6da")))
     count = _label("", 16, Color("efc87f"))
     column.add_child(count)
@@ -135,6 +147,35 @@ func _sync_map_selector() -> void:
     if idx >= 0 and idx < map_select.item_count:
         map_select.select(idx)
     _switching_map = false
+    _sync_slot_selector()
+
+func _sync_slot_selector() -> void:
+    if not slot_select or not world:
+        return
+    _switching_slot = true
+    var sidx := CourseStorage.SLOTS.find(world.active_course_slot)
+    if sidx >= 0 and sidx < slot_select.item_count:
+        slot_select.select(sidx)
+    _switching_slot = false
+
+func _on_slot_selected(index: int) -> void:
+    if _switching_slot or not world or index < 0 or index >= CourseStorage.SLOTS.size():
+        return
+    var slot_id: String = CourseStorage.SLOTS[index]
+    world.active_course_slot = slot_id
+    var saved_pts: Array = world._read_course(world.active_map_id, slot_id)
+    if not saved_pts.is_empty():
+        world._set_course(saved_pts)
+        _message("Loaded %s (%d saved gates)." % [CourseStorage.SLOT_LABELS[index], saved_pts.size()])
+    else:
+        world._set_course(world._default_gates())
+        _message("%s empty — showing default course. Save to store here." % CourseStorage.SLOT_LABELS[index])
+    original = world.gates.duplicate()
+    selected = -1
+    moving = false
+    drag_axis = -1
+    world._update_race_gates_visibility()
+    _refresh()
 
 func _on_map_selected(index: int) -> void:
     if _switching_map or not world or index < 0 or index >= CityMaps.IDS.size():

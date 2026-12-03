@@ -155,6 +155,82 @@ func _run() -> void:
 		assert(repaired, "Airframe %d did not complete runway repair!" % arche)
 		scene._remove_bot(101)
 	print("RTB_LANDING_6_AIRFRAMES_OK")
+	# Verify swept OBB hitboxes across all 6 airframes:
+	# 1. Every airframe has >= 5 OBB zones (mirrored wings + fin/canards) and passes self_check()
+	assert(Damage.self_check(), "AirframeDamage.self_check() must pass with swept OBBs")
+	# 2. Empty-air probes forward of each jet's swept leading edge must cleanly MISS (no stair-step corner hits),
+	#    while symmetric left/right wing and vertical fin probes must hit the matching component with equal t.
+	var empty_le_probes := [
+		Vector3(1.50, -0.30, 0.25), # F-16 forward of 32° swept outer wing
+		Vector3(1.90, -0.27, 0.20), # F/A-18F forward of 27° swept outer wing
+		Vector3(1.25, -0.18, 0.30), # Gripen forward of 46° swept delta wing
+		Vector3(2.05, -0.22, 0.25), # Su-35 forward of 35° swept outer wing
+		Vector3(1.95, -0.36, 0.45), # MiG-25 forward of 38° swept outer wing
+		Vector3(1.45, -0.48, 0.55), # J-10 forward of 45° swept delta wing
+	]
+	var fin_probes := [
+		Vector3(0.0, 0.85, 2.52),  # F-16 upper-aft swept vertical fin tip
+		Vector3(0.70, 0.62, 2.34), # F/A-18F upper-aft canted twin fin tip
+		Vector3(0.0, 0.82, 2.26),  # Gripen upper-aft swept vertical fin tip
+		Vector3(0.68, 0.68, 2.30), # Su-35 upper-aft swept twin fin tip
+		Vector3(0.56, 0.72, 2.75), # MiG-25 upper-aft canted twin fin tip
+		Vector3(0.0, 0.86, 2.58),  # J-10 upper-aft swept vertical fin tip
+	]
+	var fin_empty_fore_probes := [
+		Vector3(0.0, 0.85, 1.50),  # F-16 empty air forward of upper fin leading edge
+		Vector3(0.60, 0.62, 1.45), # F/A-18F empty air forward of upper fin
+		Vector3(0.0, 0.82, 1.25),  # Gripen empty air forward of upper fin
+		Vector3(0.65, 0.68, 1.35), # Su-35 empty air forward of upper fin
+		Vector3(0.50, 0.72, 1.65), # MiG-25 empty air forward of upper fin
+		Vector3(0.0, 0.86, 1.50),  # J-10 empty air forward of upper fin
+	]
+	var wing_sym_probes := [
+		Vector3(1.20, -0.30, 1.00),
+		Vector3(1.50, -0.27, 0.90),
+		Vector3(1.00, -0.18, 1.10),
+		Vector3(1.50, -0.22, 1.00),
+		Vector3(1.40, -0.36, 1.25),
+		Vector3(1.15, -0.48, 1.20),
+	]
+	for k in range(6):
+		assert(Damage.obb_count(k) >= 5, "Airframe %d must have >= 5 OBB zones" % k)
+		var miss_pt: Vector3 = empty_le_probes[k]
+		for side: float in [-1.0, 1.0]:
+			var mp := Vector3(miss_pt.x * side, miss_pt.y, miss_pt.z)
+			var mres := Damage.hit(k, mp + Vector3.UP * 1.5, mp - Vector3.UP * 1.5)
+			assert(mres.is_empty(), "Airframe %d false hit in empty air forward of swept leading edge at %s: %s" % [k, mp, mres])
+		# Mirrored left/right swept-wing hit symmetry (equal parametric t)
+		var wp: Vector3 = wing_sym_probes[k]
+		var wres_r := Damage.hit(k, wp + Vector3.UP * 1.5, wp - Vector3.UP * 1.5)
+		var wp_l := Vector3(-wp.x, wp.y, wp.z)
+		var wres_l := Damage.hit(k, wp_l + Vector3.UP * 1.5, wp_l - Vector3.UP * 1.5)
+		assert(wres_r.get("component") == Damage.Component.RIGHT_WING and wres_l.get("component") == Damage.Component.LEFT_WING \
+			and is_equal_approx(float(wres_r.get("t", -1.0)), float(wres_l.get("t", -2.0))),
+			"Airframe %d mirrored swept wing OBB asymmetry: L=%s R=%s" % [k, wres_l, wres_r])
+		# Aft-swept vertical fin: upper-aft tip hits TAIL, upper-forward empty air misses
+		var fp: Vector3 = fin_probes[k]
+		var fres_r := Damage.hit(k, fp + Vector3.RIGHT * 1.5, fp - Vector3.RIGHT * 1.5)
+		assert(fres_r.get("component") == Damage.Component.TAIL, "Airframe %d upper-aft vertical fin tip missed TAIL: %s" % [k, fres_r])
+		if fp.x > 0.0:
+			var fp_l := Vector3(-fp.x, fp.y, fp.z)
+			var fres_l := Damage.hit(k, fp_l - Vector3.RIGHT * 1.5, fp_l + Vector3.RIGHT * 1.5)
+			assert(fres_l.get("component") == Damage.Component.TAIL and is_equal_approx(float(fres_l.get("t", -1.0)), float(fres_r.get("t", -2.0))),
+				"Airframe %d mirrored twin fin OBB asymmetry: L=%s R=%s" % [k, fres_l, fres_r])
+		var fe: Vector3 = fin_empty_fore_probes[k]
+		var feres := Damage.hit(k, fe + Vector3.RIGHT * 1.5, fe - Vector3.RIGHT * 1.5)
+		assert(feres.is_empty(), "Airframe %d false hit in empty air forward of upper fin at %s: %s" % [k, fe, feres])
+		# Exterior nearest_component (d2 > 0) near upper-aft vertical fin and outboard right wing
+		assert(Damage.nearest_component(k, fp + Vector3.UP * 0.40) == Damage.Component.TAIL, "Airframe %d exterior nearest_component above fin must be TAIL" % k)
+		assert(Damage.nearest_component(k, wp + Vector3.RIGHT * 1.2) == Damage.Component.RIGHT_WING, "Airframe %d exterior nearest_component outboard of wing must be RIGHT_WING" % k)
+	# Rotated OBB broad-phase safety with WAN pad > 0: J-10 45° delta wing padded corner extends past enclosing_aabb.grow(pad)
+	var j10_pad_pt := Vector3(3.10, -0.48, 1.49)
+	var j10_pad_hit := Damage.hit(5, j10_pad_pt + Vector3.UP * 1.5, j10_pad_pt - Vector3.UP * 1.5, 0.95)
+	assert(j10_pad_hit.get("component") == Damage.Component.RIGHT_WING,
+		"J-10 padded rotated OBB corner (pad=0.95) was falsely culled by broad-phase: %s" % j10_pad_hit)
+	# Negative pad must be clamped to 0.0 (never shrink/invert OBB)
+	assert(Damage.hit(0, Vector3(1.20, 1.0, 1.00), Vector3(1.20, -1.0, 1.00), -5.0).get("component") == Damage.Component.RIGHT_WING,
+		"Negative pad must clamp to 0.0")
+	print("OBB_SWEPT_HITBOXES_6_AIRFRAMES_OK")
 	scene.multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
 	peer.close()
 	print("COMPONENT_DAMAGE_V2_OK")

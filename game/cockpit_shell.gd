@@ -15,6 +15,71 @@ const PROFILES := [
 	# Dragon: raised center avionics spine, stepped side cheeks, slate-gray tub.
 	{"name":"Dragon", "body":"3b4b55", "top":"242d37", "edge":"576b79", "w":0.96, "sill":1.035, "arch":[.99,1.05,2.10,-2.01,.032], "panel":[Vector3(0,1.21,-1.44),Vector3(.295,1.21,-1.42),Vector3(.39,1.127,-1.34),Vector3(.74,1.123,-1.26),Vector3(.96,1.07,-1.12)]},
 ]
+const ARCH_CURVES := [0.92, 0.58, 0.90, 0.78, 1.38, 0.52]
+
+static func build_canopy_glass_mesh(kind: int) -> ArrayMesh:
+	var k := clampi(kind, 0, PROFILES.size() - 1)
+	var p: Dictionary = PROFILES[k]
+	var arch: Array = p.arch
+	var curve: float = ARCH_CURVES[k]
+	var w: float = float(p.w)
+	var sill: float = float(p.sill)
+	var has_arch := not arch.is_empty()
+	var arch_rx: float = float(arch[0]) if has_arch else (w + 0.03)
+	var arch_y0: float = float(arch[1]) if has_arch else (sill + 0.015)
+	var arch_y1: float = float(arch[2]) if has_arch else 2.12
+	var arch_z: float = float(arch[3]) if has_arch else -1.55
+	var arch_sweep: float = 0.19 if has_arch else 0.14
+	var nose_z: float = arch_z - (0.52 if has_arch else 0.80)
+	var aft_z: float = 0.78
+	var aft_rx: float = w + 0.085
+	var aft_y0: float = sill - 0.012
+	var aft_y1: float = maxf(arch_y1 + 0.04, 2.14)
+	var cols := 25
+	var rows := 15
+	# Align a mesh ring directly on the windscreen bow plane (exact f = 1.0) for a 5 mm gasket seal.
+	var arch_row := 4 if has_arch else 5
+	var v_arch := float(arch_row) / float(rows - 1)
+	var surface := SurfaceTool.new()
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for j in rows:
+		var v := float(j) / float(rows - 1)
+		for i in cols:
+			var u := float(i) / float(cols - 1)
+			var a := u * PI
+			var ca := cos(a)
+			var sa := maxf(0.0, sin(a))
+			var pos: Vector3
+			if v <= v_arch:
+				var f := v / v_arch # 0 at nose coaming -> 1 at exact windscreen bow
+				var taper := sqrt(clampf(0.10 + 0.90 * f, 0.0, 1.0))
+				var rx := arch_rx * taper
+				var y_base := lerpf(arch_y0 - 0.06, arch_y0, f)
+				var y_top := lerpf(arch_y0 + (arch_y1 - arch_y0) * 0.22, arch_y1, taper)
+				var z_here := lerpf(nose_z, arch_z + arch_sweep * absf(ca), f)
+				var y_here := lerpf(y_base, y_top, pow(sa, curve))
+				pos = Vector3(-rx * ca, y_here, z_here)
+			else:
+				var f := (v - v_arch) / (1.0 - v_arch) # 0 at windscreen bow -> 1 at aft canopy hoop
+				var rx := lerpf(arch_rx, aft_rx, f)
+				var y_base := lerpf(arch_y0, aft_y0, f)
+				var y_top := lerpf(arch_y1, aft_y1, f)
+				var c_here := lerpf(curve, 0.82, f * 0.55)
+				var z_bow := arch_z + arch_sweep * absf(ca)
+				var z_here := lerpf(z_bow, aft_z, f)
+				var y_here := lerpf(y_base, y_top, pow(sa, c_here))
+				pos = Vector3(-rx * ca, y_here, z_here)
+			# Tiny 5 mm outward bias seats glass flush on the outside of the bow gasket with zero interior poke-through.
+			var out_dir := Vector3(-ca, sa, 0.0).normalized()
+			pos += out_dir * 0.005
+			surface.set_uv(Vector2(u, v))
+			surface.add_vertex(pos)
+			if j > 0 and i > 0:
+				var n := j * cols + i
+				for idx: int in [n - cols - 1, n - cols, n, n - cols - 1, n, n - 1]:
+					surface.add_index(idx)
+	surface.generate_normals()
+	return surface.commit()
 
 var _batches: Dictionary = {}
 
@@ -100,7 +165,7 @@ func _init(kind: int) -> void:
 
 	if not p.arch.is_empty():
 		var arch: Array = p.arch
-		var curve: float = [1.0, 0.58, 0.90, 0.78, 1.38, 0.52][kind]
+		var curve: float = ARCH_CURVES[kind]
 		var prev := Vector3(-arch[0],arch[1],arch[3]+.19)
 		_rail(Vector3(-w,sill,-1.16),prev,arch[4],.052,top)
 		for i in range(1, 25):

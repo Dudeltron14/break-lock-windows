@@ -16,12 +16,18 @@ func _initialize() -> void:
 	call_deferred("_test")
 
 func _test() -> void:
-	var path := ProjectSettings.globalize_path("user://course.json")
+	var path := ProjectSettings.globalize_path("user://courses/big_sur/slot_1.json")
 	var previous_exists := FileAccess.file_exists(path)
 	var previous := FileAccess.get_file_as_string(path) if previous_exists else ""
 	var backup_path := path + ".bak"
 	var backup_exists := FileAccess.file_exists(backup_path)
 	var previous_backup := FileAccess.get_file_as_string(backup_path) if backup_exists else ""
+	var path_s2 := ProjectSettings.globalize_path("user://courses/big_sur/slot_2.json")
+	var prev_s2_exists := FileAccess.file_exists(path_s2)
+	var prev_s2 := FileAccess.get_file_as_string(path_s2) if prev_s2_exists else ""
+	var bak_s2 := path_s2 + ".bak"
+	var bak_s2_exists := FileAccess.file_exists(bak_s2)
+	var prev_bak_s2 := FileAccess.get_file_as_string(bak_s2) if bak_s2_exists else ""
 
 	var scene = load("res://main.tscn").instantiate()
 	root.add_child(scene)
@@ -169,7 +175,36 @@ func _test() -> void:
 	scene._set_course([Vector3.INF, Vector3.ZERO])
 	if not _check(scene.gates == saved, "Malformed course must not replace a valid one"): return
 
-	# Restore original user://course.json & .bak
+	# Multi-slot end-to-end test: switch to slot_2 in CourseEditor, save a distinct course, reset active_course_slot
+	# (simulating app restart), and verify BOTH slot_1 and slot_2 appear on MapScreen and load accurately.
+	scene.editor.open_editor()
+	await process_frame
+	scene.editor._on_slot_selected(1) # slot_2
+	await process_frame
+	if not _check(scene.active_course_slot == "slot_2", "EditorSlotSelect must switch active_course_slot to slot_2"): return
+	scene.editor._new_course()
+	if not _check(scene.editor._place_at(Vector2(vp.x * 0.52, vp.y * 0.42)), "Slot 2 gate 1 placement"): return
+	if not _check(scene.editor._place_at(Vector2(vp.x * 0.72, vp.y * 0.62)), "Slot 2 gate 2 placement"): return
+	var saved_s2: Array = scene.gates.duplicate()
+	if not _check(scene.editor._save(), "Slot 2 course must persist"): return
+	# Simulate restart: reset active_course_slot to slot_1 and verify MapScreen lists BOTH slot_1 and slot_2
+	scene.active_course_slot = "slot_1"
+	scene._open_map()
+	var found_s1 := false
+	var found_s2_idx := -1
+	for mi in scene.map_select.item_count:
+		var m = scene.map_select.get_item_metadata(mi)
+		if m == ["big_sur", true]:
+			found_s1 = true
+		elif m == ["big_sur", true, "slot_2"]:
+			found_s2_idx = mi
+	if not _check(found_s1 and found_s2_idx >= 0, "MapScreen must list both slot_1 and slot_2 Big Sur courses"): return
+	scene.map_select.select(found_s2_idx)
+	scene._map_continue()
+	await process_frame
+	if not _check(scene.active_course_slot == "slot_2" and scene.gates == saved_s2, "Selecting slot_2 on MapScreen must load slot_2 gates"): return
+
+	# Restore original slot_1 & slot_2 files
 	if previous_exists:
 		var restore := FileAccess.open(path, FileAccess.WRITE)
 		restore.store_string(previous)
@@ -182,6 +217,18 @@ func _test() -> void:
 		restore_backup.close()
 	elif FileAccess.file_exists(backup_path):
 		DirAccess.remove_absolute(backup_path)
+	if prev_s2_exists:
+		var r2 := FileAccess.open(path_s2, FileAccess.WRITE)
+		r2.store_string(prev_s2)
+		r2.close()
+	elif FileAccess.file_exists(path_s2):
+		DirAccess.remove_absolute(path_s2)
+	if bak_s2_exists:
+		var rb2 := FileAccess.open(bak_s2, FileAccess.WRITE)
+		rb2.store_string(prev_bak_s2)
+		rb2.close()
+	elif FileAccess.file_exists(bak_s2):
+		DirAccess.remove_absolute(bak_s2)
 
 	print("COURSE_EDITOR_TEST all 4 maps, 3D race rings, land/sea placement, height, reorder, delete, spacing, save/load, validation, FOV restore passed")
 	quit(0)

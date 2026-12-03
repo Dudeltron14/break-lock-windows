@@ -335,28 +335,9 @@ func _init(kind: int = 0) -> void:
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func add_windshield_drops() -> void:
-	var profile: Dictionary = Interior.PROFILES[cockpit_kind]
-	var arch: Array = profile.arch
-	var width: float = profile.w + 0.10
-	var sill: float = profile.sill
-	var height: float = (2.20 if arch.is_empty() else float(arch[2]) + 0.12) - sill
-	# ponytail: shared glass shape scaled to each interior; fit individual glass meshes if bows need an exact seal.
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for j in 13:
-		for i in 25:
-			var uv := Vector2(i / 24.0, j / 12.0)
-			var a := uv.x * PI
-			var taper := sqrt(1.0 - pow(maxf(0.0, 1.0 - uv.y * 3.4), 2.0) * 0.985)
-			surface.set_uv(uv)
-			surface.add_vertex(Vector3(-cos(a) * width * taper, sill + sin(a) * height * taper, lerpf(-2.75, 0.74, uv.y)))
-			if j > 0 and i > 0:
-				var n := j * 25 + i
-				for idx: int in [n - 26, n - 25, n, n - 26, n, n - 1]:
-					surface.add_index(idx)
 	var glass := MeshInstance3D.new()
 	glass.name = "WindshieldDrops"
-	glass.mesh = surface.commit()
+	glass.mesh = Interior.build_canopy_glass_mesh(cockpit_kind)
 	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var wet := ShaderMaterial.new()
 	wet.shader = preload("res://shaders/windshield_drops.gdshader")

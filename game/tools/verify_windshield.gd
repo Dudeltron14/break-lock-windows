@@ -24,7 +24,8 @@ func _run() -> void:
     scene.set_physics_process(false)
     scene.set_process(false)
     scene._ui_layer.hide()
-    scene.intro_plane.hide()
+    if scene.intro_plane:
+        scene.intro_plane.hide()
     scene._set_sky_time(0.0)
     root.mode = Window.MODE_WINDOWED
     root.size = Vector2i(1280, 720)

@@ -27,6 +27,8 @@ const ProgressionScript = preload("res://progression.gd")
 const PaintFinish = preload("res://planes/skins/finishes/paint_finish.gd")
 const VoidBloom = preload("res://planes/skins/finishes/void_bloom.gd")
 const LandingGearScript = preload("res://landing_gear.gd")
+const CourseStorage = preload("res://course_storage.gd")
+const NetworkUtils = preload("res://network_utils.gd")
 
 const GEAR_DEPLOY_SECONDS := 1.4
 const GEAR_GROUND_CLEARANCE := 1.15
@@ -423,11 +425,14 @@ func _gate_radius() -> float:
         return GATE_RADIUS
     return float(CityMaps.metadata(active_map_id).get("gate_radius", 14.0))
 
-func _course_path(map_id: String = "") -> String:
-    var id := active_map_id if map_id.is_empty() else map_id
-    return "user://course.json" if id == "big_sur" else "user://course_%s.json" % id
+var active_course_slot: String = CourseStorage.DEFAULT_SLOT
 
-func _select_map(id: String, saved := false) -> bool:
+func _course_path(map_id: String = "", slot: String = "") -> String:
+    var id := active_map_id if map_id.is_empty() else map_id
+    var s := active_course_slot if slot.is_empty() else slot
+    return CourseStorage.slot_path(id, s)
+
+func _select_map(id: String, saved := false, slot: String = "") -> bool:
     if map_loading:
         _cancel_map_load()
     if id not in CityMaps.IDS or not players.is_empty():
@@ -442,7 +447,7 @@ func _select_map(id: String, saved := false) -> bool:
         city = CityMaps.instantiate(metadata, true, city_cache.get(id))
         if city == null:
             return false
-    return _commit_map(id, saved, city)
+    return _commit_map(id, saved, city, slot)
 
 func _is_map_ready(id: String) -> bool:
     if id == "big_sur":
@@ -457,12 +462,13 @@ func _unload_big_sur() -> void:
             n.free()
     _big_sur_loaded = false
 
-func _commit_map(id: String, saved: bool, city: Node3D) -> bool:
+func _commit_map(id: String, saved: bool, city: Node3D, slot: String = "") -> bool:
     if id not in CityMaps.IDS or not players.is_empty():
         if city != null:
             city.free()
         return false
-    var saved_points := _read_course(id) if saved else []
+    var eff_slot := CourseStorage.sanitize_slot(slot if not slot.is_empty() else active_course_slot) if saved else CourseStorage.DEFAULT_SLOT
+    var saved_points := _read_course(id, eff_slot) if saved else []
     if saved and saved_points.is_empty():
         if city != null:
             city.free()
@@ -472,6 +478,7 @@ func _commit_map(id: String, saved: bool, city: Node3D) -> bool:
         remove_child(old)
         old.free()
     active_map_id = id
+    active_course_slot = eff_slot
     if id == "big_sur":
         _ensure_big_sur_loaded()
     elif _big_sur_loaded:
@@ -3436,65 +3443,15 @@ func _load_course() -> bool:
     var points := _read_course(active_map_id)
     return _set_course(points) if not points.is_empty() else false
 
-func _read_course(map_id: String) -> Array:
+func _read_course(map_id: String, slot: String = "") -> Array:
     if map_id not in CityMaps.IDS:
         return []
-    for path in [_course_path(map_id), _course_path(map_id) + ".bak"]:
-        var file := FileAccess.open(path, FileAccess.READ)
-        if file == null or file.get_length() > 4096:
-            continue
-        var parser := JSON.new()
-        if parser.parse(file.get_as_text()) != OK:
-            continue
-        var data: Variant = parser.data
-        if not (data is Dictionary) or data.get("version") != 1 or not (data.get("gates") is Array):
-            continue
-        if data.get("map", "big_sur") != map_id:
-            continue
-        var points: Array = []
-        var valid := true
-        for entry in data.gates:
-            if not (entry is Array) or entry.size() != 3:
-                valid = false
-                break
-            for component in entry:
-                if not (component is float or component is int):
-                    valid = false
-            if not valid:
-                break
-            points.append(Vector3(entry[0], entry[1], entry[2]))
-        if valid and _valid_course(points, 2, map_id):
-            return points
-    return []
+    var s := active_course_slot if slot.is_empty() else slot
+    return CourseStorage.read_course(map_id, Callable(self, "_valid_course"), s)
 
-# ponytail: one local course slot; add a course browser only when players need multiple tracks.
-func _save_course() -> bool:
-    if not _valid_course(gates):
-        return false
-    var file := FileAccess.open(_course_path() + ".tmp", FileAccess.WRITE)
-    if file == null:
-        return false
-    var points := []
-    for point in gates:
-        points.append([point.x, point.y, point.z])
-    file.store_string(JSON.stringify({"version": 1, "map": active_map_id, "gates": points}))
-    file.flush()
-    var ok := file.get_error() == OK
-    file.close()
-    if not ok:
-        return false
-    var path := ProjectSettings.globalize_path(_course_path())
-    var temporary := ProjectSettings.globalize_path(_course_path() + ".tmp")
-    var backup := path + ".bak"
-    if FileAccess.file_exists(path):
-        DirAccess.remove_absolute(backup)
-        if DirAccess.rename_absolute(path, backup) != OK:
-            return false
-    if DirAccess.rename_absolute(temporary, path) != OK:
-        if FileAccess.file_exists(backup):
-            DirAccess.rename_absolute(backup, path)
-        return false
-    return true
+func _save_course(slot: String = "") -> bool:
+    var s := active_course_slot if slot.is_empty() else slot
+    return CourseStorage.save_course(active_map_id, gates, Callable(self, "_valid_course"), s)
 
 func _ensure_terrain_collision() -> void:
     if active_map_id == "big_sur":
@@ -4641,22 +4598,32 @@ func _open_map() -> void:
     map_select.clear()
     map_select.add_item("BIG SUR  /  DEFAULT 5 GATES")
     map_select.set_item_metadata(0, ["big_sur", false])
-    var saved_big_sur := _read_course("big_sur")
-    if not saved_big_sur.is_empty():
-        map_select.add_item("BIG SUR  /  MY SAVED %d GATES" % saved_big_sur.size())
-        map_select.set_item_metadata(1, ["big_sur", true])
-        if active_map_id == "big_sur":
-            map_select.select(1)
-    for i in range(1, CityMaps.IDS.size()):
-        map_select.add_item(CityMaps.LABELS[i] + " / DEFAULT")
-        map_select.set_item_metadata(map_select.item_count - 1, [CityMaps.IDS[i], false])
-        if active_map_id == CityMaps.IDS[i]:
-            map_select.select(map_select.item_count - 1)
-        if not _read_course(CityMaps.IDS[i]).is_empty():
-            map_select.add_item(CityMaps.LABELS[i] + " / SAVED")
-            map_select.set_item_metadata(map_select.item_count - 1, [CityMaps.IDS[i], true])
-            if active_map_id == CityMaps.IDS[i]:
+    for s_idx in CourseStorage.SLOTS.size():
+        var slot_id := CourseStorage.SLOTS[s_idx]
+        var saved_big_sur := _read_course("big_sur", slot_id)
+        if not saved_big_sur.is_empty():
+            var lbl := ("BIG SUR  /  MY SAVED %d GATES" % saved_big_sur.size()) if s_idx == 0 else ("BIG SUR  /  SLOT %d (%d GATES)" % [s_idx + 1, saved_big_sur.size()])
+            map_select.add_item(lbl)
+            var meta: Array = ["big_sur", true] if s_idx == 0 else ["big_sur", true, slot_id]
+            map_select.set_item_metadata(map_select.item_count - 1, meta)
+            if active_map_id == "big_sur" and active_course_slot == slot_id:
                 map_select.select(map_select.item_count - 1)
+    for i in range(1, CityMaps.IDS.size()):
+        var cid: String = CityMaps.IDS[i]
+        map_select.add_item(CityMaps.LABELS[i] + " / DEFAULT")
+        map_select.set_item_metadata(map_select.item_count - 1, [cid, false])
+        if active_map_id == cid:
+            map_select.select(map_select.item_count - 1)
+        for s_idx in CourseStorage.SLOTS.size():
+            var slot_id := CourseStorage.SLOTS[s_idx]
+            var saved_city := _read_course(cid, slot_id)
+            if not saved_city.is_empty():
+                var clbl: String = (str(CityMaps.LABELS[i]) + " / SAVED") if s_idx == 0 else ("%s / SAVED SLOT %d" % [CityMaps.LABELS[i], s_idx + 1])
+                map_select.add_item(clbl)
+                var cmeta: Array = [cid, true] if s_idx == 0 else [cid, true, slot_id]
+                map_select.set_item_metadata(map_select.item_count - 1, cmeta)
+                if active_map_id == cid and active_course_slot == slot_id:
+                    map_select.select(map_select.item_count - 1)
     _show_step("MapScreen", map_select)
 
 func _build_procedural_map_async(id: String) -> Node3D:
@@ -4685,16 +4652,18 @@ func _map_continue() -> void:
     var selection: Array = map_select.get_item_metadata(map_select.selected)
     var id: String = selection[0]
     var saved: bool = selection[1]
+    var slot: String = str(selection[2]) if selection.size() >= 3 else CourseStorage.DEFAULT_SLOT
     if id == "big_sur":
-        if _select_map(id, saved):
+        if _select_map(id, saved, slot):
             _show_step("PlaneScreen", plane_select)
         else:
             _set_status("Saved course unavailable; choose a default course.")
         return
     if CityMaps.is_procedural_map(id):
         if id == active_map_id and has_node("CityWorld"):
-            var saved_pts := _read_course(id) if saved else []
+            var saved_pts := _read_course(id, slot) if saved else []
             if not saved or not saved_pts.is_empty():
+                active_course_slot = CourseStorage.sanitize_slot(slot) if saved else CourseStorage.DEFAULT_SLOT
                 _set_course(saved_pts if saved else _default_gates())
                 _show_step("PlaneScreen", plane_select)
                 return
@@ -4712,14 +4681,14 @@ func _map_continue() -> void:
             if proc_city != null:
                 proc_city.free()
             return
-        if proc_city == null or not _commit_map(id, saved, proc_city):
+        if proc_city == null or not _commit_map(id, saved, proc_city, slot):
             _finish_map_load(pgen, "Map or saved course unavailable; choose another course.")
             return
         _finish_map_load(pgen, "Map ready: 100%")
         _show_step("PlaneScreen", plane_select)
         return
     var data := CityMaps.metadata(id)
-    if data.is_empty() or not players.is_empty() or not _valid_course(CityMaps.course(id), 2, id) or (saved and _read_course(id).is_empty()):
+    if data.is_empty() or not players.is_empty() or not _valid_course(CityMaps.course(id), 2, id) or (saved and _read_course(id, slot).is_empty()):
         _set_status("Map or saved course unavailable; choose another course.")
         return
     map_loading = true
@@ -4770,7 +4739,7 @@ func _map_continue() -> void:
             return
         CityMaps.add_collision(meshes[i])
     building_city = null
-    if not _commit_map(id, saved, city):
+    if not _commit_map(id, saved, city, slot):
         _finish_map_load(generation, "Map or saved course unavailable; choose another course.")
         return
     _finish_map_load(generation, "Map ready: 100%")

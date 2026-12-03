@@ -34,7 +34,9 @@ var _tanker_drogue: Node3D = null
 var _drogue_visual: Node3D
 var _tanker_hose: Node3D
 var _hose_anchor: Vector3
-var _hose_chord: Vector3
+var _hose_end_rest: Vector3
+var _hose_rest_sag: float = 1.35
+var _hose_recoil_dirty: bool = false
 var _receiver_model: Node3D = null
 var _receiver_rest: Transform3D
 var _plumes: Dictionary = {}
@@ -192,7 +194,8 @@ func start_air_refuel_cutscene(plane_node: Node3D, drogue_node: Node3D, p_type: 
 			_tanker_hose = drogue_node.get_parent().get_node_or_null("ServiceHose") as Node3D
 			if _tanker_hose:
 				_hose_anchor = _tanker_hose.get_node("StartCoupling").position
-				_hose_chord = Vector3(_tanker_hose.get_node("EndCoupling").position) - _hose_anchor
+				_hose_end_rest = _tanker_hose.get_node("EndCoupling").position
+				_hose_rest_sag = float(_tanker_hose.get_meta("hose_sag", 1.35))
 	# The production visual puts its imported airframe (or mesh fallback) first.
 	_receiver_model = plane_node.get_child(0) as Node3D if plane_node.get_child_count() > 0 else null
 	if is_instance_valid(_receiver_model):
@@ -220,6 +223,8 @@ func stop_cutscene() -> void:
 		_drogue_visual.position = Vector3.ZERO
 	if is_instance_valid(_tanker_hose):
 		_tanker_hose.transform = Transform3D.IDENTITY
+		ServiceAssets.update_curved_hose(_tanker_hose, _hose_anchor, _hose_end_rest, _hose_rest_sag, 24, 12)
+	_hose_recoil_dirty = false
 	_drogue_visual = null
 	_tanker_hose = null
 	_prop_parts.clear()
@@ -266,6 +271,8 @@ func _build_runway_diorama() -> void:
 	_prop_parts["fuel_truck"] = truck_root
 	_prop_parts["truck_park"] = truck_root.position
 	_prop_parts["hose_anchor"] = hose_start
+	_prop_parts["hose_anchor_local"] = Vector3(truck_d["hose_anchor"])
+	_prop_parts["hose_end"] = hose_end
 	_prop_parts["fuel_beacon"] = truck_d.get("beacon")
 	_prop_parts["fuel_pump_wheel"] = truck_d.get("pump_wheel")
 	_prop_parts["fuel_hose"] = hose_d["root"]
@@ -689,13 +696,19 @@ func _update_runway_choreography(prog: float, pxf: Transform3D, delta: float) ->
 		for pnode in _prop_parts.get("fuel_pulses", []):
 			if is_instance_valid(pnode):
 				pnode.visible = false
-		var hose: Node3D = _prop_parts.fuel_hose
-		var reel := smoothstep(0.0, 0.42, u)
-		# ponytail: collapse toward the reel for this short wide shot; use a spline rig for a close-up disconnect.
-		hose.scale = Vector3(lerpf(1.0, 0.02, reel), lerpf(1.0, 0.20, reel), lerpf(1.0, 0.16, reel))
-		hose.position = Vector3(_prop_parts.hose_anchor) * (Vector3.ONE - hose.scale)
-		hose.visible = u < 0.42
 		_prop_parts.fuel_truck.position = Vector3(_prop_parts.truck_park) + Vector3(0.8, 0.0, 5.4) * smoothstep(0.30, 0.77, u)
+		var hose: Node3D = _prop_parts.fuel_hose
+		var reel := smoothstep(0.0, 0.29, u)
+		if reel < 0.98:
+			var h_start: Vector3 = _prop_parts.fuel_truck.transform * Vector3(_prop_parts.hose_anchor_local)
+			var h_end: Vector3 = _prop_parts.hose_end
+			var retract_end := h_end.lerp(h_start, reel)
+			# Slight natural droop as the coupling detaches from the ventral receptacle and reels onto the truck
+			retract_end.y -= sin(reel * PI) * 0.22
+			ServiceAssets.update_curved_hose(hose, h_start, retract_end, 0.52 * (1.0 - reel), 12, 10)
+			hose.visible = true
+		else:
+			hose.visible = false
 		var spool := smoothstep(0.43, 0.75, u)
 		for plume: Node3D in _plumes:
 			if is_instance_valid(plume):
@@ -717,11 +730,14 @@ func _update_air_refuel_choreography(prog: float, pxf: Transform3D, _delta: floa
 		var recoil := smoothstep(UNLATCH_START, 0.771, prog) * (1.0 - smoothstep(0.775, 0.854, prog))
 		var displacement := Vector3(-0.10, 0.25, -0.48) * recoil
 		_drogue_visual.position = displacement
-		if is_instance_valid(_tanker_hose) and not _hose_chord.is_zero_approx():
-			# ponytail: small chord-wise shear keeps both ends attached; use a dynamic spline for larger travel.
-			var weights := _hose_chord / _hose_chord.length_squared()
-			var bend := Basis(Vector3.RIGHT + displacement * weights.x, Vector3.UP + displacement * weights.y, Vector3.BACK + displacement * weights.z)
-			_tanker_hose.transform = Transform3D(bend, _hose_anchor - bend * _hose_anchor)
+		if is_instance_valid(_tanker_hose):
+			if recoil > 0.0001:
+				var dyn_sag := _hose_rest_sag * (1.0 + 0.35 * recoil)
+				ServiceAssets.update_curved_hose(_tanker_hose, _hose_anchor, _hose_end_rest + displacement, dyn_sag, 16, 10)
+				_hose_recoil_dirty = true
+			elif _hose_recoil_dirty:
+				ServiceAssets.update_curved_hose(_tanker_hose, _hose_anchor, _hose_end_rest, _hose_rest_sag, 24, 12)
+				_hose_recoil_dirty = false
 	var basket := Vector3(0.42, 0.35, -3.0)
 	if is_instance_valid(_tanker_drogue):
 		var coupling := _drogue_visual if is_instance_valid(_drogue_visual) else _tanker_drogue

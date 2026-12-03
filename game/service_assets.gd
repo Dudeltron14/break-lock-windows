@@ -445,85 +445,34 @@ static func build_curved_hose(parent: Node3D, p_start: Vector3, p_end: Vector3, 
 	var root := Node3D.new()
 	parent.add_child(root)
 	root.name = "ServiceHose"
+	root.set_meta("hose_sag", sag)
 	var hose_m := mat(Color("1b2026"), 0.74, 0.16)
 	var brass_m := mat(Color("cfa244"), 0.26, 0.88)
 	var steel_m := mat(Color("343b42"), 0.42, 0.72)
 	# Warm moving bands stay legible against the dark hose in the muted insert.
 	var pulse_m := mat(Color("ffd078"), 0.30, 0.30, 2.0, Color("ffb236"))
 
-	var steps := 28
-	var radial := 12
 	var radius := 0.048
-	var pts := PackedVector3Array()
-	pts.resize(steps + 1)
-	for i in range(steps + 1):
-		var t: float = float(i) / float(steps)
-		var pt: Vector3 = p_start.lerp(p_end, t)
-		pt.y -= sin(t * PI) * sag
-		pts[i] = pt
-
-	# Build ONE continuous smooth extruded tube ArrayMesh (zero seams, zero segment breaks!)
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings: Array[PackedVector3Array] = []
-	var prev_up := Vector3.UP
-	for i in range(steps + 1):
-		var tang: Vector3
-		if i == 0:
-			tang = (pts[1] - pts[0]).normalized()
-		elif i == steps:
-			tang = (pts[steps] - pts[steps - 1]).normalized()
-		else:
-			tang = (pts[i + 1] - pts[i - 1]).normalized()
-		var right: Vector3 = tang.cross(prev_up)
-		if right.length_squared() < 0.0001:
-			right = tang.cross(Vector3.RIGHT)
-		right = right.normalized()
-		var up: Vector3 = right.cross(tang).normalized()
-		prev_up = up
-		var ring := PackedVector3Array()
-		ring.resize(radial)
-		for r in range(radial):
-			var a: float = TAU * float(r) / float(radial)
-			ring[r] = pts[i] + (right * cos(a) + up * sin(a)) * radius
-		rings.append(ring)
-
-	for i in range(steps):
-		var r0: PackedVector3Array = rings[i]
-		var r1: PackedVector3Array = rings[i + 1]
-		for r in range(radial):
-			var rn: int = (r + 1) % radial
-			st.add_vertex(r0[r])
-			st.add_vertex(r1[rn])
-			st.add_vertex(r0[rn])
-			st.add_vertex(r0[r])
-			st.add_vertex(r1[r])
-			st.add_vertex(r1[rn])
-	st.generate_normals()
 	var tube_mi := MeshInstance3D.new()
-	tube_mi.mesh = st.commit()
+	tube_mi.name = "HoseTube"
+	tube_mi.mesh = ImmediateMesh.new()
 	tube_mi.material_override = hose_m
 	root.add_child(tube_mi)
 
 	# Machined brass quick-disconnect couplings aligned cleanly along start & end tangents!
-	var start_dir: Vector3 = (pts[1] - pts[0]).normalized()
-	var end_dir: Vector3 = (pts[steps] - pts[steps - 1]).normalized()
-
 	var start_noz := Node3D.new()
-	start_noz.position = p_start
-	start_noz.basis = _basis_y_along(start_dir)
 	start_noz.name = "StartCoupling"
 	root.add_child(start_noz)
 	_cyl(start_noz, 0.068, 0.068, 0.14, Vector3.ZERO, brass_m, Vector3.ZERO, 12)
 	_cyl(start_noz, 0.080, 0.080, 0.04, Vector3(0.0, -0.04, 0.0), steel_m, Vector3.ZERO, 6)
 
 	var end_noz := Node3D.new()
-	end_noz.position = p_end
-	end_noz.basis = _basis_y_along(end_dir)
 	end_noz.name = "EndCoupling"
 	root.add_child(end_noz)
 	_cyl(end_noz, 0.064, 0.074, 0.16, Vector3.ZERO, brass_m, Vector3.ZERO, 14)
 	_cyl(end_noz, 0.084, 0.084, 0.045, Vector3(0.0, 0.05, 0.0), steel_m, Vector3.ZERO, 12)
+
+	var pts := update_curved_hose(root, p_start, p_end, sag, 24, 12, radius)
 
 	# 3 subtle pressurized flow-indicator collars that travel smoothly along the continuous hose
 	var pulses: Array[Node3D] = []
@@ -541,6 +490,106 @@ static func build_curved_hose(parent: Node3D, p_start: Vector3, p_end: Vector3, 
 		pulses.append(p_mi)
 
 	return {"root": root, "tube": tube_mi, "curve_pts": pts, "pulses": pulses, "nozzle": end_noz, "start_noz": start_noz}
+
+## Dynamically updates a ServiceHose node's catenary tube ImmediateMesh and rigid start/end couplings
+## in-place (zero scale distortion, exact endpoint attachment, safe on short/degenerate spans).
+static func update_curved_hose(
+	hose_root: Node3D,
+	p_start: Vector3,
+	p_end: Vector3,
+	sag: float = 0.55,
+	steps: int = 16,
+	radial: int = 10,
+	radius: float = 0.048
+) -> PackedVector3Array:
+	var pts := PackedVector3Array()
+	if not is_instance_valid(hose_root):
+		return pts
+	var tube_mi := hose_root.get_node_or_null("HoseTube") as MeshInstance3D
+	var start_noz := hose_root.get_node_or_null("StartCoupling") as Node3D
+	var end_noz := hose_root.get_node_or_null("EndCoupling") as Node3D
+	var span := p_start.distance_to(p_end)
+	if not p_start.is_finite() or not p_end.is_finite() or not is_finite(sag) or span < 0.05:
+		if tube_mi:
+			tube_mi.visible = false
+		if end_noz:
+			end_noz.visible = false
+		return pts
+	var segs := maxi(steps, 6)
+	var rad_segs := maxi(radial, 6)
+	pts.resize(segs + 1)
+	for i in range(segs + 1):
+		var t: float = float(i) / float(segs)
+		var pt: Vector3 = p_start.lerp(p_end, t)
+		pt.y -= sin(t * PI) * maxf(sag, 0.0)
+		pts[i] = pt
+
+	var rings: Array[PackedVector3Array] = []
+	var norms: Array[PackedVector3Array] = []
+	var prev_up := Vector3.UP
+	for i in range(segs + 1):
+		var tang: Vector3
+		if i == 0:
+			tang = (pts[1] - pts[0]).normalized()
+		elif i == segs:
+			tang = (pts[segs] - pts[segs - 1]).normalized()
+		else:
+			tang = (pts[i + 1] - pts[i - 1]).normalized()
+		if tang.length_squared() < 0.0001:
+			tang = Vector3.FORWARD
+		var right: Vector3 = tang.cross(prev_up)
+		if right.length_squared() < 0.0001:
+			right = tang.cross(Vector3.RIGHT)
+		right = right.normalized()
+		var up: Vector3 = right.cross(tang).normalized()
+		prev_up = up
+		var ring := PackedVector3Array()
+		var nring := PackedVector3Array()
+		ring.resize(rad_segs)
+		nring.resize(rad_segs)
+		for r in range(rad_segs):
+			var a: float = TAU * float(r) / float(rad_segs)
+			var nrm := (right * cos(a) + up * sin(a)).normalized()
+			nring[r] = nrm
+			ring[r] = pts[i] + nrm * radius
+		rings.append(ring)
+		norms.append(nring)
+
+	if tube_mi:
+		var im := tube_mi.mesh as ImmediateMesh
+		if im == null:
+			im = ImmediateMesh.new()
+			tube_mi.mesh = im
+		im.clear_surfaces()
+		im.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in range(segs):
+			var r0 := rings[i]
+			var r1 := rings[i + 1]
+			var n0 := norms[i]
+			var n1 := norms[i + 1]
+			for r in range(rad_segs):
+				var rn := (r + 1) % rad_segs
+				# Godot 4 uses CW front-face winding: (v2 - v0).cross(v1 - v0) aligns with outward normal +N.
+				im.surface_set_normal(n0[r]); im.surface_add_vertex(r0[r])
+				im.surface_set_normal(n0[rn]); im.surface_add_vertex(r0[rn])
+				im.surface_set_normal(n1[rn]); im.surface_add_vertex(r1[rn])
+				im.surface_set_normal(n0[r]); im.surface_add_vertex(r0[r])
+				im.surface_set_normal(n1[rn]); im.surface_add_vertex(r1[rn])
+				im.surface_set_normal(n1[r]); im.surface_add_vertex(r1[r])
+		im.surface_end()
+		tube_mi.visible = true
+
+	var start_dir: Vector3 = (pts[1] - pts[0]).normalized()
+	var end_dir: Vector3 = (pts[segs] - pts[segs - 1]).normalized()
+	if start_noz:
+		start_noz.visible = true
+		start_noz.position = p_start
+		start_noz.basis = _basis_y_along(start_dir)
+	if end_noz:
+		end_noz.visible = true
+		end_noz.position = p_end
+		end_noz.basis = _basis_y_along(end_dir)
+	return pts
 
 # ------------------------------------------------------------------------------
 # 5. HIGH-DETAIL AERODYNAMIC MISSILES & ORDNANCE (Nose strictly points -Z!)
