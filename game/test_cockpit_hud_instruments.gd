@@ -231,13 +231,14 @@ func _test_dynamic_hud_and_3d_instruments(scene: Node3D) -> void:
 		var inst_a := cockpit.get_instrument_state()
 
 		_check(snap_a.plane_type == kind, "Kind %d snap_a plane_type mismatch" % kind)
-		_check(snap_a.weapons.slots.size() == 3, "Kind %d must expose 3 weapon slots" % kind)
-		_check(str(snap_a.weapons.slots[0].name) == str(CombatManager.ARCHETYPE_CONFIGS[kind].guns.name),
-			"Kind %d gun name mismatch" % kind)
+		_check(snap_a.weapons.slots.size() == 2, "Kind %d must expose 2 weapon slots (Primary + Missiles)" % kind)
+		var expected_pri: String = str(CombatManager.ARCHETYPE_CONFIGS[kind].cannons.name) if CombatManager.get_primary_slot(kind) == CombatManager.WeaponSlot.CANNONS else str(CombatManager.ARCHETYPE_CONFIGS[kind].guns.name)
+		_check(str(snap_a.weapons.slots[0].name) == expected_pri,
+			"Kind %d primary weapon name mismatch" % kind)
 		_check(bool(snap_a.leader.is_local_leader) == false, "Kind %d leader should not be local in State A" % kind)
 		_check(snap_a.minimap.contacts_count == 1, "Kind %d minimap must show 1 non-stealth contact" % kind)
 
-		# State B: Climbing Banked Turn, Boost, Higher Speed/Alt, Switched Weapon 2, Heat 70%, Lock 2, Local Leads
+		# State B: Climbing Banked Turn, Boost, Higher Speed/Alt, Switched Weapon 1 (Missiles), Heat 70%, Lock 2, Local Leads
 		plane_node.global_position = Vector3(120.0, 1280.0, -300.0)
 		plane_node.global_basis = Basis.from_euler(Vector3(deg_to_rad(18.0), deg_to_rad(-45.0), deg_to_rad(-28.0)))
 		local_v["target_position"] = plane_node.global_position
@@ -273,7 +274,7 @@ func _test_dynamic_hud_and_3d_instruments(scene: Node3D) -> void:
 		_check(snap_b.speed.speed_kmh > snap_a.speed.speed_kmh + 100.0, "Kind %d speed_kmh did not increase" % kind)
 		_check(snap_b.altitude.altitude_m > snap_a.altitude.altitude_m + 500.0, "Kind %d altitude_m did not increase" % kind)
 		_check(snap_b.targeting.lock_state == 2 and snap_b.targeting.lock_target_id == 101, "Kind %d targeting lock did not update" % kind)
-		_check(snap_b.weapons.selected_slot == 2 and bool(snap_b.weapons.slots[2].active), "Kind %d weapon selection did not update" % kind)
+		_check(snap_b.weapons.selected_slot == 2 and bool(snap_b.weapons.slots[1].active), "Kind %d weapon selection did not update" % kind)
 		_check(is_equal_approx(float(snap_b.ammo.gun_heat), 70.0), "Kind %d ammo gun_heat mismatch" % kind)
 		_check(bool(snap_b.leader.is_local_leader) == true and "YOU LEAD" in str(snap_b.leader.display_text),
 			"Kind %d leader YOU LEAD indicator missing: %s" % [kind, str(snap_b.leader.display_text)])

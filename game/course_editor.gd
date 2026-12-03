@@ -480,6 +480,7 @@ func _return_to_title(message: String) -> void:
     world._update_race_gates_visibility()
     world.status.hide()
     world.menu.show()
-    world.title_status.text = message
+    world._set_status(message)
+    world.camera.fov = world.configured_fov
     world._start_intro()
     world.menu.get_node("Actions/PlayRace").grab_focus()

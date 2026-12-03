@@ -848,7 +848,7 @@ func notify_scrape(normal: Vector3) -> void:
 	last_scrape_timer = 0.40
 	scrape_deflection_normal = normal
 
-func _fly_realism_approach(p: Dictionary, main_node: Node3D, runway: Dictionary) -> void:
+func _fly_realism_approach(p: Dictionary, main_node: Node3D, runway: Dictionary, space_state: PhysicsDirectSpaceState3D = null) -> void:
 	var runway_basis := Basis(Vector3.UP, float(runway.heading))
 	var touchdown: Vector3 = runway.center + runway_basis.z * float(runway.length) * 0.25
 	var basis: Basis = p.node.global_basis
@@ -881,8 +881,6 @@ func _fly_realism_approach(p: Dictionary, main_node: Node3D, runway: Dictionary)
 	var target_speed := 105.0
 	var lateral := offset.x + track.x * 2.8
 	var path := Vector3(clampf(-lateral / 125.0, -4.0, 4.0), 0.0, 1.0 if rtb_reposition else -1.0).normalized()
-	# ponytail: runway-relative pattern, not terrain routing; add surveyed
-	# approach waypoints if a map's terrain blocks this pattern.
 	var target_height := 120.0
 	if rtb_go_around:
 		path = Vector3.FORWARD
@@ -892,10 +890,35 @@ func _fly_realism_approach(p: Dictionary, main_node: Node3D, runway: Dictionary)
 		path = Vector3(clampf(-(offset.x + track.x * 0.8) / 60.0, -0.55, 0.55), 0, -1).normalized()
 		target_height = maxf(-3.5, (offset.z - 110.0) * 0.073)
 		target_speed = 65.0
+	var desired := runway_basis * path
+	# Terrain-clearance probe during RTB pattern & high final so ridges/cliffs never block the approach
+	if space_state != null and (not rtb_final or offset.y > 45.0):
+		var origin: Vector3 = p.node.global_position
+		var probe_dirs: Array[Vector3] = [
+			(forward + Vector3(0.0, -0.04, 0.0)).normalized(),
+			(desired + Vector3(0.0, -0.04, 0.0)).normalized(),
+		]
+		var max_clear_h: float = target_height
+		for pdir in probe_dirs:
+			var q := PhysicsRayQueryParameters3D.create(origin, origin + pdir * 340.0)
+			q.collision_mask = COLLISION_MASK_STATIC
+			var hit := space_state.intersect_ray(q)
+			if not hit.is_empty():
+				# Ignore flat ground / runway deck hits near touchdown elevation so valid glideslope approaches are never aborted
+				if hit.position.y <= touchdown.y + 8.0:
+					continue
+				var req_h: float = (hit.position.y - touchdown.y) + 90.0
+				if req_h > max_clear_h:
+					max_clear_h = req_h
+					if rtb_final:
+						rtb_final = false
+						rtb_go_around = true
+						path = Vector3.FORWARD
+						desired = runway_basis * path
+		target_height = max_clear_h
 	if gear != (rtb_final and (gear or speed < 120.0)):
 		main_node._server_toggle_gear(bot_id)
 
-	var desired := runway_basis * path
 	var yaw := atan2(desired.dot(basis.x), desired.dot(forward))
 	# Keep a turn direction near 180°, where the shortest-angle sign is unstable.
 	if absf(yaw) > 2.5:
@@ -1005,7 +1028,7 @@ func update(
 				break
 		if not my_rw.is_empty():
 			if combat_manager.realism_mode:
-				_fly_realism_approach(p, main_node, my_rw)
+				_fly_realism_approach(p, main_node, my_rw, space_state)
 				return
 			var rw_center: Vector3 = my_rw.get("center", Vector3.ZERO)
 			var rw_heading: float = float(my_rw.get("heading", 0.0))
@@ -1018,6 +1041,13 @@ func update(
 			# local_off.z > 0 means behind the touchdown zone (on final approach side)
 			var on_final: bool = local_off.z > -40.0 and local_off.z < 900.0 and absf(local_off.x) < 110.0 and (-bot_basis.z).dot(rw_fwd) > 0.5
 			var aim_pt: Vector3 = td_pos + Vector3.UP * (2.2 if local_off.z < 260.0 else 18.0) if on_final else app_pos
+			# Terrain-clearance probe for Arcade RTB approach (when not on low final)
+			if space_state != null and (not on_final or (bot_pos.y - td_pos.y) > 45.0):
+				var aq := PhysicsRayQueryParameters3D.create(bot_pos, bot_pos + (aim_pt - bot_pos).normalized() * 340.0)
+				aq.collision_mask = COLLISION_MASK_STATIC
+				var ahit := space_state.intersect_ray(aq)
+				if not ahit.is_empty() and ahit.position.y > td_pos.y + 8.0:
+					aim_pt.y = maxf(aim_pt.y, ahit.position.y + 90.0)
 			var to_aim: Vector3 = (aim_pt - bot_pos)
 			var dist_aim: float = maxf(1.0, to_aim.length())
 			var aim_dir: Vector3 = to_aim / dist_aim
