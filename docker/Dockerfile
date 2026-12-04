@@ -3,7 +3,7 @@
 # Zero Godot editor or project import on the server; pulls prebuilt BreakLock-Server-*.pck from GitHub Releases.
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.source="https://github.com/Dudeltron14/break-lock-windows"
+LABEL org.opencontainers.image.source="https://github.com/dudeltron14/break-lock-windows"
 LABEL org.opencontainers.image.description="Break Lock Linux Dedicated Room Server & Lobby Proxy"
 
 ARG GODOT_TEMPLATES_URL=https://github.com/godotengine/godot/releases/download/4.7.1-stable/Godot_v4.7.1-stable_export_templates.tpz
