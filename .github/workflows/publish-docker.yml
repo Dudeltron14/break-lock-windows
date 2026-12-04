@@ -27,11 +27,11 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ghcr.io/dudeltron14/break-lock-server:latest
+      - name: Build and push ghcr.io/dudeltron14/break-lock-windows:latest
         run: |
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          docker build -t ghcr.io/dudeltron14/break-lock-server:latest \
-                       -t "ghcr.io/dudeltron14/break-lock-server:${SHORT_SHA}" \
+          docker build -t ghcr.io/dudeltron14/break-lock-windows:latest \
+                       -t "ghcr.io/dudeltron14/break-lock-windows:${SHORT_SHA}" \
                        ./docker
-          docker push ghcr.io/dudeltron14/break-lock-server:latest
-          docker push "ghcr.io/dudeltron14/break-lock-server:${SHORT_SHA}"
+          docker push ghcr.io/dudeltron14/break-lock-windows:latest
+          docker push "ghcr.io/dudeltron14/break-lock-windows:${SHORT_SHA}"

@@ -1,6 +1,6 @@
 services:
   game-server:
-    image: ghcr.io/dudeltron14/break-lock-server:latest
+    image: ghcr.io/dudeltron14/break-lock-windows:latest
     build:
       context: .
       dockerfile: Dockerfile
