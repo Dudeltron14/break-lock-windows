@@ -1,0 +1,110 @@
+name: Build & Publish Linux Room Server Pack
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'game/**'
+      - '.github/workflows/build-linux-server.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-server:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.7.1-stable
+      GODOT_DIR_VER: 4.7.1.stable
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.7.1 headless + Linux release export template
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/godot/export_templates/${GODOT_DIR_VER}"
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          mv "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          rm -rf /tmp/godot /tmp/godot.zip
+
+          # Fetch ONLY templates/linux_release.x86_64 via HTTP range requests (~45 MB instead of 1.28 GB)
+          python3 - <<'PY'
+          import io, os, urllib.request, zipfile
+          ver = os.environ['GODOT_VERSION']
+          dir_ver = os.environ['GODOT_DIR_VER']
+          url = f'https://github.com/godotengine/godot/releases/download/{ver}/Godot_v{ver}_export_templates.tpz'
+          class RZ(io.RawIOBase):
+              def __init__(self, u):
+                  self.p = 0
+                  with urllib.request.urlopen(urllib.request.Request(u, method='HEAD'), timeout=30) as r:
+                      self.u, self.s = r.geturl(), int(r.headers['Content-Length'])
+              def readable(self): return True
+              def seekable(self): return True
+              def tell(self): return self.p
+              def seek(self, o, w=0):
+                  self.p = o if w == 0 else (self.p + o if w == 1 else self.s + o)
+                  return self.p
+              def read(self, n=-1):
+                  if self.p >= self.s: return b''
+                  e = self.s - 1 if n < 0 else min(self.s - 1, self.p + n - 1)
+                  req = urllib.request.Request(self.u, headers={'Range': f'bytes={self.p}-{e}'})
+                  with urllib.request.urlopen(req, timeout=120) as r: d = r.read()
+                  self.p += len(d)
+                  return d
+          dst = os.path.expanduser(f'~/.local/share/godot/export_templates/{dir_ver}/linux_release.x86_64')
+          with zipfile.ZipFile(RZ(url)) as zf:
+              with open(dst, 'wb') as out:
+                  out.write(zf.read('templates/linux_release.x86_64'))
+          os.chmod(dst, 0o755)
+          PY
+
+      - name: Import project & export BreakLock-Server.pck
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          mkdir -p release/server
+          "$HOME/.local/bin/godot" --headless --path game --import --quit-after 30 || true
+          "$HOME/.local/bin/godot" --headless --path game --export-pack "Linux Server" "../release/server/BreakLock-Server-${SHORT_SHA}.pck"
+          ls -lh "release/server/BreakLock-Server-${SHORT_SHA}.pck"
+
+      - name: Publish to rolling server-latest GitHub Release (prerelease)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          PCK="release/server/BreakLock-Server-${SHORT_SHA}.pck"
+          if gh release view server-latest >/dev/null 2>&1; then
+            # Prune previous BreakLock-Server-*.pck assets so only the latest commit pack remains
+            for old in $(gh release view server-latest --json assets --jq '.assets[].name' | grep '\-Server-.*\.pck$' || true); do
+              if [ "$old" != "BreakLock-Server-${SHORT_SHA}.pck" ]; then
+                gh release delete-asset server-latest "$old" -y || true
+              fi
+            done
+            gh release upload server-latest "$PCK" --clobber
+            gh release edit server-latest --title "Linux Room Server (${SHORT_SHA})" --notes "Automated headless Linux Dedicated Room Server build for commit \`${SHORT_SHA}\`." --prerelease
+          else
+            gh release create server-latest "$PCK" --title "Linux Room Server (${SHORT_SHA})" --notes "Automated headless Linux Dedicated Room Server build for commit \`${SHORT_SHA}\`." --prerelease
+          fi
+
+      - name: Trigger instant update on Docker Room Server (optional secret)
+        env:
+          GAME_SERVER_URL: ${{ secrets.GAME_SERVER_URL }}
+          SERVER_UPDATE_SECRET: ${{ secrets.SERVER_UPDATE_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GAME_SERVER_URL:-}" ]; then
+            echo "GAME_SERVER_URL secret not configured; server will pick up update via 5-min fallback poll."
+            exit 0
+          fi
+          URL="${GAME_SERVER_URL%/}/api/admin/update"
+          if [ -n "${SERVER_UPDATE_SECRET:-}" ]; then
+            curl -fsS -X POST -H "Authorization: Bearer ${SERVER_UPDATE_SECRET}" "$URL"
+          else
+            curl -fsS -X POST "$URL"
+          fi

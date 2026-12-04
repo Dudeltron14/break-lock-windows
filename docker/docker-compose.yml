@@ -1,0 +1,42 @@
+services:
+  game-server:
+    image: ghcr.io/dudeltron14/break-lock-server:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: uas-web-server
+    restart: unless-stopped
+    labels:
+      - "com.centurylinklabs.watchtower.enable=true"
+    ports:
+      - "${HOST_PORT:-8085}:8080"
+    env_file:
+      - .env
+    volumes:
+      - uas_data:/data
+    mem_limit: 2g
+
+  # Automatically pulls new break-lock-server:latest images from GitHub Container Registry (GHCR) & cleans up old images.
+  # --label-enable ensures Watchtower ONLY touches containers explicitly opted-in above.
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: uas-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: --label-enable --cleanup --interval 120
+
+  # Optional Cloudflare Tunnel sidecar:
+  # Run `docker compose --profile tunnel up -d` if you want Docker to manage cloudflared,
+  # OR run `docker compose up -d` and point your existing host cloudflared at http://localhost:8085.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: uas-cloudflared
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - game-server
+
+volumes:
+  uas_data:

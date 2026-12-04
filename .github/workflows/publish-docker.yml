@@ -1,0 +1,37 @@
+name: Build & Push Docker Server Image
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'docker/**'
+      - '.github/workflows/publish-docker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push ghcr.io/dudeltron14/break-lock-server:latest
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          docker build -t ghcr.io/dudeltron14/break-lock-server:latest \
+                       -t "ghcr.io/dudeltron14/break-lock-server:${SHORT_SHA}" \
+                       ./docker
+          docker push ghcr.io/dudeltron14/break-lock-server:latest
+          docker push "ghcr.io/dudeltron14/break-lock-server:${SHORT_SHA}"
