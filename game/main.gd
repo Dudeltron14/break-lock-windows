@@ -341,7 +341,7 @@ var mp_room_code_edit: LineEdit = null
 var mp_host_mode_select: OptionButton = null
 var mp_host_port_spin: SpinBox = null
 var mp_host_bind_edit: LineEdit = null
-const DEFAULT_LOBBY_ORIGIN := "https://rooms.dudeltron14.win"
+const DEFAULT_LOBBY_ORIGIN := "https://play.dudeltron14.win"
 const LOBBY_URL_CFG_PATH := "user://lobby_server_url.cfg"
 var active_room_code: String = ""
 var _lobby_origin: String = ""
@@ -783,6 +783,31 @@ func _show_hud_toast_rpc(msg: String) -> void:
 func _is_net_peer() -> bool:
     return multiplayer.multiplayer_peer is ENetMultiplayerPeer or multiplayer.multiplayer_peer is WebSocketMultiplayerPeer
 
+func _get_open_net_peers(exclude_id: int = 0) -> Array[int]:
+    var out: Array[int] = []
+    if not _is_net_peer():
+        return out
+    var ws_mp := multiplayer.multiplayer_peer as WebSocketMultiplayerPeer
+    for pid in multiplayer.get_peers():
+        if pid == exclude_id:
+            continue
+        if ws_mp != null:
+            var wsp: WebSocketPeer = ws_mp.get_peer(pid)
+            if wsp == null or wsp.get_ready_state() != WebSocketPeer.STATE_OPEN:
+                continue
+        out.append(pid)
+    return out
+
+func _broadcast_rpc(fn: Callable, args: Array = [], exclude_id: int = 0) -> void:
+    if not _is_net_peer() or not multiplayer.is_server():
+        return
+    var open_peers := _get_open_net_peers(exclude_id)
+    if open_peers.is_empty():
+        return
+    var rpc_name := fn.get_method()
+    for pid in open_peers:
+        callv("rpc_id", [pid, rpc_name] + args)
+
 func _detect_lobby_origin() -> String:
     if not _lobby_origin.is_empty():
         return _lobby_origin
@@ -823,7 +848,7 @@ func _is_remote_human(pid: int) -> bool:
 func _send_hud_toast(target_id: int, msg: String) -> void:
     if target_id == 0:
         _show_hud_toast(msg)
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+        if _is_net_peer() and multiplayer.is_server():
             _show_hud_toast_rpc.rpc(msg)
     elif target_id == local_id:
         _show_hud_toast(msg)
@@ -1376,13 +1401,17 @@ func _ready() -> void:
         _load_course()
     is_dedicated = "--server" in args
     if is_dedicated:
-        if not _is_map_ready(requested_map):
-            if not _select_map(requested_map):
-                push_error("Failed to load map for dedicated server: " + requested_map)
-                get_tree().quit(1)
-                return
         var port := _arg_value(args, "--port=", str(PORT)).to_int()
-        _host(port, false, _arg_value(args, "--bind=", "127.0.0.1"))
+        var room_code := _arg_value(args, "--room-code=", "").strip_edges().to_upper()
+        if not room_code.is_empty():
+            _host_dedicated_room(port, room_code, _arg_value(args, "--bind=", "127.0.0.1"))
+        else:
+            if not _is_map_ready(requested_map):
+                if not _select_map(requested_map):
+                    push_error("Failed to load map for dedicated server: " + requested_map)
+                    get_tree().quit(1)
+                    return
+            _host(port, false, _arg_value(args, "--bind=", "127.0.0.1"))
     else:
         if storm_weather and DisplayServer.get_name() != "headless":
             storm_rain = MeshInstance3D.new()
@@ -2090,7 +2119,7 @@ func _update_airfield_aaa_turrets(delta: float) -> void:
                         var dmg_res: Dictionary = combat_manager.apply_damage(best_id, 4.0, players, 0)
                         if bool(dmg_res.get("killed", false)):
                             _crash_explosion(best_pos, 1.0)
-                            if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+                            if _is_net_peer():
                                 _crash_explosion.rpc(best_pos, 1.0)
                             _record_kill_feed(0, best_id, "Base AAA", [])
 
@@ -2176,7 +2205,7 @@ func _damage_base_defenses_in_radius(impact_pos: Vector3, inner_r: float, outer_
                 if players.has(hp_id):
                     attacker_team = int(players[hp_id].get("team", 0))
     var any_hit := false
-    var is_enet_srv: bool = multiplayer.is_server() and (multiplayer.multiplayer_peer is ENetMultiplayerPeer)
+    var is_enet_srv: bool = multiplayer.is_server() and (_is_net_peer())
     var groups := [
         {"kind": "aaa", "arr": _airfield_aaa_turrets, "pad": 5.5, "victim_id": -1, "label": "AAA DESTROYED", "pts": 75},
         {"kind": "sam", "arr": _sam_batteries, "pad": 7.5, "victim_id": -2, "label": "SAM DESTROYED", "pts": 125},
@@ -2559,7 +2588,7 @@ func _update_sam_batteries(delta: float) -> void:
     var sea_y: float = _current_sea_level()
     var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if get_world_3d() else null
     var is_srv: bool = multiplayer.is_server()
-    var is_enet_srv: bool = is_srv and (multiplayer.multiplayer_peer is ENetMultiplayerPeer)
+    var is_enet_srv: bool = is_srv and (_is_net_peer())
     var target_pool: Dictionary = players if (is_srv and not players.is_empty()) else visuals
     # 1. Track high-flying hostiles (>115m TRUE AGL with clear terrain LOS within 1650m) and launch SAM interceptors (server-authoritative)
     if active_match:
@@ -2785,7 +2814,7 @@ func _pack_attack_defend_state() -> Array:
     return out
 
 func _broadcast_attack_defend_state() -> void:
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+    if _is_net_peer() and multiplayer.is_server():
         rpc_sync_attack_defend.rpc(attacker_tickets, _pack_attack_defend_state())
 
 @rpc("authority", "call_remote", "reliable")
@@ -2864,7 +2893,7 @@ func _damage_ground_targets_in_radius(impact_pos: Vector3, inner_r: float, outer
             attack_defend_objectives_alive = maxi(0, attack_defend_objectives_alive - 1)
             _apply_ground_target_visual(t.get("node"), str(t.kind), true)
             _crash_explosion(t_pos + Vector3(0.0, 4.0, 0.0), 5.5)
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+            if _is_net_peer() and multiplayer.is_server():
                 _crash_explosion.rpc(t_pos + Vector3(0.0, 4.0, 0.0), 5.5)
             var pts: int = int(t.get("points", 250))
             if attacker_id > 0 and players.has(attacker_id):
@@ -6101,9 +6130,33 @@ func _broadcast_lobby_state() -> void:
     var plist := _lobby_peers_array()
     if not is_dedicated:
         _refresh_local_lobby_ui()
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
-        for pid in multiplayer.get_peers():
+    if _is_net_peer():
+        for pid in _get_open_net_peers():
             rpc_sync_lobby.rpc_id(pid, active_map_id, active_game_mode, bot_count, plist, share)
+
+func _host_dedicated_room(port: int, room_code: String, bind_ip: String = "127.0.0.1") -> void:
+    if port < 1 or port > 65535:
+        _set_status("Invalid WebSocket port: %d" % port)
+        return
+    var peer := WebSocketMultiplayerPeer.new()
+    var error := peer.create_server(port, bind_ip)
+    if error != OK:
+        _set_status("Cannot host WS %s:%d: %s" % [bind_ip, port, error])
+        return
+    multiplayer.multiplayer_peer = peer
+    if not multiplayer.peer_connected.is_connected(_peer_connected):
+        multiplayer.peer_connected.connect(_peer_connected)
+        multiplayer.peer_disconnected.connect(_peer_disconnected)
+    active_room_code = room_code.strip_edges().to_upper()
+    lobby_host_peer_id = 0
+    local_id = 0
+    is_multiplayer_session = true
+    session_phase = SessionPhase.LOBBY
+    _host_port_display = port
+    _host_bind_display = "ROOM CODE: %s" % active_room_code
+    lobby_peers.clear()
+    peer_usernames.clear()
+    _set_status("Dedicated room %s listening on WS %s:%d" % [active_room_code, bind_ip, port])
 
 func _room_create_via_api() -> void:
     if connecting:
@@ -6114,7 +6167,7 @@ func _room_create_via_api() -> void:
         _room_http.queue_free()
     _room_http = HTTPRequest.new()
     add_child(_room_http)
-    _room_http.timeout = 12.0
+    _room_http.timeout = 30.0
     _room_http.request_completed.connect(func(res: int, code: int, _hdrs: PackedStringArray, body: PackedByteArray):
         if is_instance_valid(_room_http):
             _room_http.queue_free()
@@ -6369,7 +6422,7 @@ func _broadcast_lobby_chat(sender: String, text: String, is_system: bool = false
         return
     if mp_lobby_ui:
         mp_lobby_ui.append_chat(sender, text, is_system)
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_net_peer():
         for pid in multiplayer.get_peers():
             rpc_lobby_chat_receive.rpc_id(pid, sender, text, is_system)
 
@@ -6533,7 +6586,7 @@ func _host_start_lobby_match() -> void:
     _loading_sync_clock = 0.0
     if lobby_peers.has(1):
         lobby_peers[1]["loaded"] = true
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_net_peer():
         var live_peers := multiplayer.get_peers()
         for pid in pending_planes.keys():
             if pid in live_peers:
@@ -6620,7 +6673,7 @@ func _server_begin_loaded_match() -> void:
     if local_id == 1:
         _begin_local_match_tracking(model_choice)
     _sync_wso_state_to_clients()
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_net_peer():
         for pid in multiplayer.get_peers():
             if lobby_peers.has(pid):
                 rpc_match_started.rpc_id(pid, active_game_mode, active_map_id)
@@ -6777,7 +6830,7 @@ func _enter_lobby_from_match() -> void:
 
 func _on_post_match_return_to_lobby() -> void:
     if multiplayer.is_server():
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        if _is_net_peer():
             rpc_return_to_lobby.rpc()
         _enter_lobby_from_match()
     elif not is_multiplayer_session:
@@ -6811,12 +6864,16 @@ func lobby_hello(plane_choice: int, player_name: String = "") -> void:
     var choice := clampi(plane_choice, 0, TYPES.size() - 1)
     var clean_name := _sanitize_username(player_name, "Player %d" % id)
     peer_usernames[id] = clean_name
+    var promote_host: bool = is_dedicated and (lobby_host_peer_id <= 0 or not lobby_peers.has(lobby_host_peer_id))
+    if promote_host:
+        lobby_host_peer_id = id
     lobby_peers[id] = {
         "id": id,
         "name": clean_name,
         "plane": choice,
         "loaded": false,
-        "is_host": false,
+        "is_host": promote_host,
+        "wso_of": 0,
     }
     if session_phase == SessionPhase.IN_MATCH:
         # Join-in-progress: load map immediately and spawn into active match
@@ -6828,7 +6885,7 @@ func lobby_hello(plane_choice: int, player_name: String = "") -> void:
         var rem := maxf(0.0, CLIENT_LOAD_TIMEOUT - loading_elapsed)
         rpc_sync_loading_status.rpc(_lobby_peers_array(), rem)
     elif session_phase == SessionPhase.POST_MATCH:
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        if _is_net_peer():
             rpc_sync_lobby.rpc_id(id, active_map_id, active_game_mode, bot_count, _lobby_peers_array(), _host_bind_display)
     else:
         _broadcast_lobby_state()
@@ -7282,7 +7339,8 @@ func _connected() -> void:
     _set_status("Connected as %s — entering lobby..." % my_nm)
 
 func _peer_connected(id: int) -> void:
-    (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).set_timeout(32, 240000, 300000)
+    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).set_timeout(32, 240000, 300000)
     print("Peer joined: %d" % id)
 
 func _peer_disconnected(id: int) -> void:
@@ -7294,6 +7352,12 @@ func _peer_disconnected(id: int) -> void:
     pending_planes.erase(id)
     lobby_peers.erase(id)
     peer_usernames.erase(id)
+    if is_dedicated and id == lobby_host_peer_id:
+        lobby_host_peer_id = 0
+        for rem_id in lobby_peers:
+            lobby_host_peer_id = int(rem_id)
+            lobby_peers[rem_id]["is_host"] = true
+            break
     # Clear any lobby WSO pairing pointing at disconnected pilot
     for pid in lobby_peers:
         if int(lobby_peers[pid].get("wso_of", 0)) == id:
@@ -7324,7 +7388,7 @@ func _peer_disconnected(id: int) -> void:
                 _broadcast_lobby_chat("", "%s left the lobby." % left_name, true)
         elif session_phase == SessionPhase.LOADING:
             var rem := maxf(0.0, CLIENT_LOAD_TIMEOUT - loading_elapsed)
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+            if _is_net_peer():
                 rpc_sync_loading_status.rpc(_lobby_peers_array(), rem)
             _check_all_lobby_loaded()
     print("Peer left: %d" % id)
@@ -7349,12 +7413,13 @@ func course_loaded() -> void:
     if not pending_planes.has(id):
         return
     var choice: int = pending_planes[id]
-    (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).set_timeout(32, 5000, 30000)
+    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id).set_timeout(32, 5000, 30000)
     if lobby_peers.has(id):
         lobby_peers[id]["loaded"] = true
     if session_phase == SessionPhase.LOADING:
         var rem := maxf(0.0, CLIENT_LOAD_TIMEOUT - loading_elapsed)
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+        if _is_net_peer():
             rpc_sync_loading_status.rpc(_lobby_peers_array(), rem)
         if mp_lobby_ui:
             mp_lobby_ui.show_loading(
@@ -7370,9 +7435,9 @@ func course_loaded() -> void:
     # Join-in-progress or direct non-lobby join: spawn immediately into active match
     pending_planes.erase(id)
     _spawn_server_player(id, choice)
-    if _is_attack_defend_mode() and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_attack_defend_mode() and _is_net_peer():
         rpc_sync_attack_defend.rpc_id(id, attacker_tickets, _pack_attack_defend_state())
-    if is_multiplayer_session and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if is_multiplayer_session and _is_net_peer():
         rpc_match_started.rpc_id(id, active_game_mode, active_map_id)
     print("RACER_READY %d %s" % [id, TYPES[choice]])
 
@@ -7600,7 +7665,7 @@ func _get_pilot_name(id: int) -> String:
 
 func _record_kill_feed(killer_id: int, victim_id: int, weapon_name: String, assist_ids: Array = []) -> void:
     _local_add_kill_feed(killer_id, victim_id, weapon_name, assist_ids)
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+    if _is_net_peer() and multiplayer.is_server():
         rpc_add_kill_feed.rpc(killer_id, victim_id, weapon_name, assist_ids)
     if multiplayer.is_server() and _is_attack_defend_mode() and victim_id > 0:
         _on_attacker_destroyed_ticket(victim_id)
@@ -7771,7 +7836,7 @@ func _finish_match_by_kills() -> void:
     _broadcast_match_ended(winner_id, data.entries, win_team)
 
 func _broadcast_match_ended(win_id: int, entries: Array, win_team: int = 0) -> void:
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+    if _is_net_peer() and multiplayer.is_server():
         rpc_match_ended.rpc(win_id, entries, win_team)
     if not is_dedicated and local_id > 0:
         _handle_local_match_ended(win_id, entries, win_team)
@@ -8662,7 +8727,7 @@ func _sync_wso_state_to_clients() -> void:
                 "active_predator_id": int(ws.get("active_predator_id", 0)),
             }
     client_wso_states = packed_ws
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+    if _is_net_peer():
         for pid in multiplayer.get_peers():
             rpc_sync_wso_state.rpc_id(pid, wso_crews, packed_ws)
 
@@ -8769,7 +8834,7 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
             combat_manager.active_projectiles[-1]["defer_first_sweep"] = true
         var is_cannon: bool = (p_wpn == 1)
         _play_combat_sfx(muzzle_pos, "cannon" if is_cannon else "gun")
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+        if _is_net_peer() and multiplayer.is_server():
             _play_combat_sfx_rpc.rpc(muzzle_pos, "cannon" if is_cannon else "gun")
             var b_pid: int = int(fire_res.get("proj_id", 0))
             if b_pid > 0 and not combat_manager.active_projectiles.is_empty():
@@ -8787,7 +8852,7 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
         if fire_res.get("killed", false):
             var hit_pos: Vector3 = fire_res.get("hit_pos", muzzle_pos)
             _crash_explosion(hit_pos)
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+            if _is_net_peer() and multiplayer.is_server():
                 _crash_explosion.rpc(hit_pos)
             var hit_id: int = int(fire_res.get("hit_player_id", 0))
             var ast_ids: Array = fire_res.get("assist_ids", [])
@@ -8807,7 +8872,7 @@ func _server_fire_secondary(id: int) -> void:
     var res: Dictionary = combat_manager.fire_secondary(id, launch_pos, -node.global_basis.z, p.velocity, players)
     if res.get("success", false):
         _play_combat_sfx(node.global_position, "missile")
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+        if _is_net_peer() and multiplayer.is_server():
             _play_combat_sfx_rpc.rpc(node.global_position, "missile")
 
 func _server_deploy_flares(id: int) -> void:
@@ -8822,7 +8887,7 @@ func _server_deploy_flares(id: int) -> void:
     var res: bool = combat_manager.deploy_flares(id, node.global_position, node.global_basis, p.velocity)
     if res:
         _play_combat_sfx(node.global_position, "flare")
-        if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+        if _is_net_peer() and multiplayer.is_server():
             _play_combat_sfx_rpc.rpc(node.global_position, "flare")
 
 func _pack_active_projectiles() -> Array:
@@ -9129,7 +9194,7 @@ func _physics_process(delta: float) -> void:
             if _wso_sync_clock >= 0.10:
                 _wso_sync_clock = 0.0
                 _sync_wso_state_to_clients()
-    if (multiplayer.multiplayer_peer is ENetMultiplayerPeer or (session_phase == SessionPhase.IN_MATCH and not is_multiplayer_session)) and multiplayer.is_server():
+    if (_is_net_peer() or (session_phase == SessionPhase.IN_MATCH and not is_multiplayer_session)) and multiplayer.is_server():
         if session_phase == SessionPhase.LOADING:
             loading_elapsed += delta
             _loading_sync_clock += delta
@@ -9252,7 +9317,7 @@ func _physics_process(delta: float) -> void:
                 combat_manager.update_heat_seeker_lock(id, p.node.global_position, -p.node.global_basis.z, players, space, delta)
                 if combat_manager.update_active_flares(id, p.node.global_position, p.node.global_basis, p.velocity, delta):
                     _play_combat_sfx(p.node.global_position, "flare")
-                    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+                    if _is_net_peer() and multiplayer.is_server():
                         _play_combat_sfx_rpc.rpc(p.node.global_position, "flare")
         if combat_manager:
             if is_rlm:
@@ -9262,7 +9327,7 @@ func _physics_process(delta: float) -> void:
             var proj_events: Array = combat_manager.update_projectiles(delta, space, players)
             for ev in proj_events:
                 var ev_type: String = str(ev.get("event", ""))
-                if is_rlm and (ev_type == "bullet_hit" or ev_type == "bullet_wall") and multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+                if is_rlm and (ev_type == "bullet_hit" or ev_type == "bullet_wall") and _is_net_peer() and multiplayer.is_server():
                     _stop_client_bullet_rpc.rpc(int(ev.get("proj_id", 0)))
                 if ev_type == "bullet_wall":
                     var bw_owner: int = int(ev.get("owner_id", 0))
@@ -9328,7 +9393,7 @@ func _physics_process(delta: float) -> void:
                     var k_pos: Vector3 = ev.get("pos", Vector3.ZERO)
                     var exp_scale: float = 5.5 if is_bomb_blast else 1.0
                     _crash_explosion(k_pos, exp_scale)
-                    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+                    if _is_net_peer() and multiplayer.is_server():
                         _crash_explosion.rpc(k_pos, exp_scale)
                 if ev.get("killed", false):
                     var k_id: int = int(ev.get("killer_id", 0))
@@ -9461,7 +9526,7 @@ func _physics_process(delta: float) -> void:
         if _snapshot_clock >= (1.0 / 60.0):
             _snapshot_clock = 0.0
             _snapshot_seq += 1
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+            if _is_net_peer():
                 receive_snapshot.rpc(states, _pack_active_projectiles(), _snapshot_seq)
             snapshot_sent.emit()
         if scoreboard_visible:
@@ -10036,7 +10101,7 @@ func _trigger_catastrophic_crash(state: Dictionary, crash_position: Vector3, nor
     var node: Node3D = state.node
     state.crash_normal = normal
     _crash_explosion(crash_position)
-    if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+    if _is_net_peer() and multiplayer.is_server():
         _crash_explosion.rpc(crash_position)
     node.global_position = crash_position
     state.destroyed = true
@@ -10326,7 +10391,7 @@ func _fly(state: Dictionary, delta: float) -> void:
                         var wear: Dictionary = scs.component_damage
                         wear[comp_id] = minf(1.0, float(wear.get(comp_id, 0.0)) + base_dmg / CombatManager.COMPONENT_HP[comp_id])
             _scrape_feedback(crash_position, hit_normal)
-            if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
+            if _is_net_peer() and multiplayer.is_server():
                 _scrape_feedback_rpc.rpc(crash_position, hit_normal)
             if state.get("is_bot", false):
                 for bid in bot_instances:
