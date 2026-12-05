@@ -1,0 +1,100 @@
+name: Build & Publish Windows Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'game/**'
+      - '.github/workflows/build-windows-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: ubuntu-latest
+    env:
+      GODOT_VERSION: 4.7.1-stable
+      GODOT_DIR_VER: 4.7.1.stable
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stamp automatic build version
+        run: |
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_TAG="v0.4.${GITHUB_RUN_NUMBER}"
+          echo "${BUILD_TAG} (${SHORT_SHA})" > game/build_version.txt
+          echo "BUILD_TAG=${BUILD_TAG}" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
+          cat game/build_version.txt
+
+      - name: Install Godot 4.7.1 headless + Windows x64 release export template
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" "$HOME/.local/share/godot/export_templates/${GODOT_DIR_VER}"
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          mv "/tmp/godot/Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          rm -rf /tmp/godot /tmp/godot.zip
+
+          # Fetch ONLY templates/windows_release_x86_64.exe via HTTP range requests (~104 MB instead of 1.28 GB)
+          python3 - <<'PY'
+          import io, os, urllib.request, zipfile
+          ver = os.environ['GODOT_VERSION']
+          dir_ver = os.environ['GODOT_DIR_VER']
+          url = f'https://github.com/godotengine/godot/releases/download/{ver}/Godot_v{ver}_export_templates.tpz'
+          class RZ(io.RawIOBase):
+              def __init__(self, u):
+                  self.p = 0
+                  with urllib.request.urlopen(urllib.request.Request(u, method='HEAD'), timeout=30) as r:
+                      self.u, self.s = r.geturl(), int(r.headers['Content-Length'])
+              def readable(self): return True
+              def seekable(self): return True
+              def tell(self): return self.p
+              def seek(self, o, w=0):
+                  self.p = o if w == 0 else (self.p + o if w == 1 else self.s + o)
+                  return self.p
+              def read(self, n=-1):
+                  if self.p >= self.s: return b''
+                  e = self.s - 1 if n < 0 else min(self.s - 1, self.p + n - 1)
+                  req = urllib.request.Request(self.u, headers={'Range': f'bytes={self.p}-{e}'})
+                  with urllib.request.urlopen(req, timeout=120) as r: d = r.read()
+                  self.p += len(d)
+                  return d
+          dst = os.path.expanduser(f'~/.local/share/godot/export_templates/{dir_ver}/windows_release_x86_64.exe')
+          with zipfile.ZipFile(RZ(url)) as zf:
+              with open(dst, 'wb') as out:
+                  out.write(zf.read('templates/windows_release_x86_64.exe'))
+          PY
+
+      - name: Import project & export slim BreakLock.exe + BreakLock-Assets.pck
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          "$HOME/.local/bin/godot" --headless --path game --import --quit-after 30 || true
+          "$HOME/.local/bin/godot" --headless --path game --export-release "Windows Desktop" "../release/BreakLock.exe"
+          "$HOME/.local/bin/godot" --headless --path game --export-pack "Assets Pack" "../release/BreakLock-Assets.pck"
+          cd release
+          zip -9 BreakLock-Windows-x64.zip BreakLock.exe
+          ls -lh BreakLock.exe BreakLock-Windows-x64.zip BreakLock-Assets.pck
+
+      - name: Publish Latest GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          gh release create "${BUILD_TAG}" \
+            release/BreakLock-Windows-x64.zip \
+            release/BreakLock-Assets.pck \
+            --title "Break Lock ${BUILD_TAG} (Windows Forward+)" \
+            --notes "Automated Windows Forward+ build for commit \`${SHORT_SHA}\`: ${COMMIT_MSG}
+
+          ### How to Play
+          1. Download and extract **BreakLock-Windows-x64.zip**, then run **BreakLock.exe**.
+          2. On first launch, Break Lock automatically downloads **BreakLock-Assets.pck** (or click Skip to fly immediately with all 6 base aircraft)." \
+            --latest

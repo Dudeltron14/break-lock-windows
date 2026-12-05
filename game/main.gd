@@ -4478,7 +4478,12 @@ func _make_ui() -> void:
     actions.add_child(quit_button)
     var version_lbl := Label.new()
     version_lbl.name = "VersionLabel"
-    version_lbl.text = "BREAK LOCK  ·  v0.4 (Windows Forward+)"
+    var build_ver := "v0.4 (dev)"
+    if FileAccess.file_exists("res://build_version.txt"):
+        var fv := FileAccess.get_file_as_string("res://build_version.txt").strip_edges()
+        if not fv.is_empty():
+            build_ver = fv
+    version_lbl.text = "BREAK LOCK  ·  %s  ·  Windows Forward+" % build_ver
     version_lbl.anchor_left = 0.0
     version_lbl.anchor_right = 0.0
     version_lbl.anchor_top = 1.0
