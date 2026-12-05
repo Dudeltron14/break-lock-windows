@@ -6,7 +6,6 @@ on:
       - main
     paths:
       - 'game/**'
-      - 'VERSION'
       - '.github/workflows/build-windows-release.yml'
   workflow_dispatch:
 
@@ -22,23 +21,22 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Compute & stamp automatic semver (vX.Y.Z)
+      - name: Compute & stamp next version from latest published release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          git fetch --tags --quiet || true
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          BASE_VER="$(tr -d '[:space:]' < VERSION | sed 's/^v//')"
-          # Match existing v<BASE_VER>.<patch> tags and increment patch (starts at .0 for a new major.minor)
-          MAX_PATCH=$(git tag -l "v${BASE_VER}.*" | sed -E "s/^v${BASE_VER//./\\.}\.([0-9]+)$/\1/" | grep -E '^[0-9]+$' | sort -n | tail -n 1 || true)
-          if [ -z "${MAX_PATCH}" ]; then
-            NEXT_PATCH=0
+          LATEST_TAG="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
+          if [[ "${LATEST_TAG}" =~ ^v?([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+            BUILD_TAG="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
+          elif [[ "${LATEST_TAG}" =~ ^v?([0-9]+)\.([0-9]+) ]]; then
+            BUILD_TAG="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.1"
           else
-            NEXT_PATCH=$((MAX_PATCH + 1))
+            BUILD_TAG="v0.1.0"
           fi
-          BUILD_TAG="v${BASE_VER}.${NEXT_PATCH}"
+          echo "Latest published: ${LATEST_TAG:-none} -> Next: ${BUILD_TAG}"
           echo "${BUILD_TAG} (${SHORT_SHA})" > game/build_version.txt
           echo "BUILD_TAG=${BUILD_TAG}" >> "$GITHUB_ENV"
           echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
