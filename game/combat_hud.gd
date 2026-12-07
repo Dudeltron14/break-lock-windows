@@ -2389,21 +2389,69 @@ func _draw_gear_indicator(vp_size: Vector2) -> void:
 	var gp: float = float(local_visual_ref.get("gear_progress", 0.0))
 	var deployed: bool = bool(local_visual_ref.get("gear_deployed", false))
 	var on_ground: bool = bool(local_visual_ref.get("on_ground", false))
+	var spd_mph_cur := roundi(float(local_visual_ref.get("speed", 0.0)) * 2.23694)
+	var th_cur: float = float(local_visual_ref.get("throttle", 0.0))
+	var cs_active: bool = bool(cutscene_hud_state.get("active", false))
+
+	# 2c. Contextual On-Screen Takeoff & Landing Hints (skipped during cutscenes, bomber view, or active service)
+	if not bomber_view and not cs_active and rearm_p <= 0.001 and not bool(local_visual_ref.get("destroyed", false)):
+		if on_ground and not on_fr_rw:
+			var hint_w := 430.0
+			var hint_h := 54.0
+			var hrect := Rect2((vp_size.x - hint_w) * 0.5, vp_size.y - 186.0, hint_w, hint_h)
+			var hcol := COLOR_HUD_CYAN if spd_mph_cur < 35 else COLOR_HUD_GREEN
+			draw_rect(hrect, Color(0.015, 0.05, 0.085, 0.86))
+			draw_rect(hrect, hcol * Color(1, 1, 1, 0.85), false, 1.5)
+			if spd_mph_cur < 35:
+				var th_pulse: float = 0.72 + 0.28 * absf(sin(time_elapsed * 5.0))
+				var line1_col := Color(1.0, 0.84, 0.30, th_pulse) if th_cur < 0.25 else COLOR_HUD_GREEN
+				draw_string(font, hrect.position + Vector2(0.0, 17.0), "TAKEOFF  ·  HOLD [R] THROTTLE UP  ·  [SHIFT] AFTERBURNER", HORIZONTAL_ALIGNMENT_CENTER, hint_w, 11, line1_col)
+				draw_string(font, hrect.position + Vector2(0.0, 35.0), "STEER [Q / E]  ·  PULL BACK [S] AT SPEED TO LIFT OFF", HORIZONTAL_ALIGNMENT_CENTER, hint_w, 10, Color(0.78, 0.92, 0.98, 0.90))
+			else:
+				draw_string(font, hrect.position + Vector2(0.0, 17.0), "ROTATE FOR TAKEOFF  ·  PULL BACK [S] OR AIM UP", HORIZONTAL_ALIGNMENT_CENTER, hint_w, 11, COLOR_HUD_GREEN)
+				draw_string(font, hrect.position + Vector2(0.0, 35.0), "ONCE AIRBORNE: PRESS [G] TO RETRACT LANDING GEAR", HORIZONTAL_ALIGNMENT_CENTER, hint_w, 10, Color(0.78, 0.92, 0.98, 0.90))
+		elif not on_ground and not rw.is_empty():
+			var local_n2 := _valid_node3d(local_visual_ref)
+			if local_n2 != null:
+				var rw_c: Vector3 = rw.get("center", Vector3.ZERO)
+				var to_rw: Vector3 = rw_c - local_n2.global_position
+				var rw_dist: float = to_rw.length()
+				var fwd_l: Vector3 = -local_n2.global_basis.z
+				var heading_toward: bool = rw_dist > 10.0 and fwd_l.dot(to_rw / rw_dist) > 0.35
+				var hp_now: float = float(local_visual_ref.get("hp", 100.0))
+				var hp_max_l: float = maxf(1.0, float(local_visual_ref.get("max_hp", 100.0)))
+				var wants_land: bool = deployed or (hp_now / hp_max_l < 0.70) or (is_realism_hud and int(local_visual_ref.get("reserve_ammo", 400)) < 140)
+				if rw_dist <= 1650.0 and (heading_toward or deployed) and wants_land:
+					var lh_w := 440.0
+					var lh_h := 54.0
+					var lrect := Rect2((vp_size.x - lh_w) * 0.5, vp_size.y - 186.0, lh_w, lh_h)
+					var lcol := COLOR_WARN_AMBER if spd_mph_cur > 290 else (COLOR_HUD_GREEN if deployed else COLOR_HUD_CYAN)
+					draw_rect(lrect, Color(0.015, 0.05, 0.085, 0.86))
+					draw_rect(lrect, lcol * Color(1, 1, 1, 0.85), false, 1.5)
+					var l_step1 := ""
+					if spd_mph_cur > 290:
+						l_step1 = "LANDING  ·  SLOW <300 MPH: [C] CUT THROTTLE  ·  [CTRL] AIRBRAKE"
+					elif not deployed:
+						l_step1 = "LANDING  ·  PRESS [G] TO LOWER LANDING GEAR"
+					else:
+						l_step1 = "LANDING  ·  GEAR DOWN  ·  LEVEL WINGS & TOUCH DOWN SMOOTHLY"
+					draw_string(font, lrect.position + Vector2(0.0, 17.0), l_step1, HORIZONTAL_ALIGNMENT_CENTER, lh_w, 11, lcol)
+					draw_string(font, lrect.position + Vector2(0.0, 35.0), "ON TOUCHDOWN: HOLD [CTRL] BRAKE TO STOP & REARM", HORIZONTAL_ALIGNMENT_CENTER, lh_w, 10, Color(0.78, 0.92, 0.98, 0.90))
+
 	if gp <= 0.01 and not deployed and not on_ground:
 		return
 	var txt := ""
 	var col := COLOR_HUD_GREEN
 	if on_ground:
-		var spd_mph := roundi(float(local_visual_ref.get("speed", 0.0)) * 2.23694)
-		txt = "ON GROUND · PARKED" if spd_mph <= 2 else "ON GROUND · [CTRL] WHEEL BRAKE"
+		txt = "ON GROUND · [R] THROTTLE UP" if spd_mph_cur <= 2 else "ON GROUND · [CTRL] WHEEL BRAKE"
 		col = COLOR_HUD_CYAN
 	elif gp >= 0.99:
-		txt = "GEAR DOWN  [G]"
-		col = COLOR_HUD_GREEN
+		txt = "GEAR DOWN  ·  PRESS [G] TO RETRACT" if spd_mph_cur > 165 else "GEAR DOWN  [G]"
+		col = COLOR_WARN_AMBER if spd_mph_cur > 240 else COLOR_HUD_GREEN
 	else:
 		txt = ("GEAR EXTENDING %d%%" if deployed else "GEAR RETRACTING %d%%") % roundi(gp * 100.0)
 		col = COLOR_OCCLUDED_AMBER
-	var pill_w := 240.0
+	var pill_w := 260.0
 	var pill_h := 24.0
 	var rect := Rect2((vp_size.x - pill_w) * 0.5, vp_size.y - 122.0, pill_w, pill_h)
 	draw_rect(rect, Color(0.02, 0.05, 0.08, 0.78))
