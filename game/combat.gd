@@ -1023,11 +1023,13 @@ func start_reload(id: int) -> bool:
 	cs["reload_timer"] = float(cs.get("reload_duration", 2.2))
 	return true
 
-func needs_rearm_or_repair(id: int) -> bool:
+func needs_rearm_or_repair(id: int, boost_level: float = 1.0) -> bool:
 	if not combat_states.has(id):
 		return false
 	var cs: Dictionary = combat_states[id]
 	if float(cs.get("hp", 100.0)) < float(cs.get("max_hp", 100.0)) - 0.5:
+		return true
+	if boost_level < 0.96:
 		return true
 	if realism_mode:
 		if not cs.component_damage.is_empty():

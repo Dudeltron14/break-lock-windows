@@ -1332,8 +1332,8 @@ static func _build_seattle() -> Node3D:
 	MapAssets.build_control_tower(root, Vector3(pf_x - 62.0, pf_y + 1.5, pf_z + 180.0), PI, 56.0, 58.0)
 
 	root.set_meta("team_runways", [
-		{"team": 1, "name": "SEA-TAC INTERNATIONAL", "center": Vector3(-1600.0, st_y + 3.25, 4008.0), "heading": 0.0, "width": 38.0, "length": 860.0},
-		{"team": 2, "name": "NORTH SEATTLE AIRFIELD", "center": Vector3(pf_x, pf_y + 3.25, pf_z), "heading": PI, "width": 38.0, "length": 860.0},
+		{"team": 1, "name": "SEA-TAC INTERNATIONAL", "center": Vector3(-1600.0, st_y + 3.25, 4008.0), "extra_centers": [Vector3(-1520.0, st_y + 3.25, 4008.0)], "heading": 0.0, "width": 38.0, "length": 860.0},
+		{"team": 2, "name": "NORTH SEATTLE AIRFIELD", "center": Vector3(pf_x, pf_y + 3.25, pf_z), "extra_centers": [Vector3(pf_x + 80.0, pf_y + 3.25, pf_z)], "heading": PI, "width": 38.0, "length": 860.0},
 	])
 
 	# Static 3D Ground & Puget Sound Naval Targets (5 per team — ready for Attack/Defend mode)

@@ -39,6 +39,8 @@ var _hit_pool: Array[AudioStreamPlayer] = []
 var _hit_cursor: int = 0
 var _last_hit_ms: int = 0
 var _last_whiz_ms: int = 0
+var aaa_warn_player: AudioStreamPlayer
+var _last_aaa_warn_ms: int = 0
 var _silenced: bool = false
 var _damage_phase: float = 0.0
 var filter: AudioEffectLowPassFilter
@@ -91,6 +93,49 @@ func _setup() -> void:
         hp.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
         add_child(hp)
         _hit_pool.append(hp)
+    # Dedicated 2D AAA/Flak targeting radar warning tone (3 rapid dual-tone pips)
+    aaa_warn_player = AudioStreamPlayer.new()
+    aaa_warn_player.stream = _build_aaa_warning_wav()
+    aaa_warn_player.bus = "Master"
+    aaa_warn_player.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
+    add_child(aaa_warn_player)
+
+func _build_aaa_warning_wav() -> AudioStreamWAV:
+    var sr := 22050
+    var dur := 0.36
+    var n := int(sr * dur)
+    var buf := PackedByteArray()
+    buf.resize(n * 2)
+    for i in range(n):
+        var t := float(i) / float(sr)
+        # 3 crisp 55ms radar pips at 0.00s, 0.11s, 0.22s
+        var in_pip := (t < 0.055) or (t >= 0.11 and t < 0.165) or (t >= 0.22 and t < 0.285)
+        var s := 0.0
+        if in_pip:
+            var local_t := fmod(t, 0.11)
+            var env := minf(1.0, local_t / 0.006) * minf(1.0, maxf(0.0, (0.055 - local_t) / 0.010))
+            s = (sin(TAU * 1380.0 * t) * 0.58 + sin(TAU * 1940.0 * t) * 0.42) * env * 0.62
+        var iv := clampi(int(roundf(s * 32767.0)), -32768, 32767)
+        buf[i * 2] = iv & 0xFF
+        buf[i * 2 + 1] = (iv >> 8) & 0xFF
+    var wav := AudioStreamWAV.new()
+    wav.format = AudioStreamWAV.FORMAT_16_BITS
+    wav.mix_rate = sr
+    wav.stereo = false
+    wav.data = buf
+    return wav
+
+func play_aaa_warning(was_hit: bool = false) -> void:
+    if _silenced or aaa_warn_player == null:
+        return
+    var now_ms := Time.get_ticks_msec()
+    var cd_ms := 420 if was_hit else 950
+    if now_ms - _last_aaa_warn_ms < cd_ms:
+        return
+    _last_aaa_warn_ms = now_ms
+    aaa_warn_player.pitch_scale = 1.18 if was_hit else 1.0
+    aaa_warn_player.volume_db = -4.5 if was_hit else -7.5
+    aaa_warn_player.play()
 
 func _loop(source: AudioStreamWAV) -> AudioStreamPlayer:
     var player := AudioStreamPlayer.new()

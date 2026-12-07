@@ -519,7 +519,7 @@ const TOKYO_BOUNDS := Vector2(925.3927612304688, 1034.5491943359375)
 const TOKYO_COURSE_LENGTH := 1010.4116
 # Arcade handling tuned per silhouette on the Tokyo baseline (scaled 0.70x speed, +20% yaw/pitch agility).
 const TOKYO_FLIGHT := [
-    {"cruise": 105.0, "max": 150.0, "pitch": 2.15, "roll": 4.35, "yaw": 0.65, "accel": 26.0, "boost": 18.0},
+    {"cruise": 105.0, "max": 150.0, "pitch": 1.85, "roll": 3.65, "yaw": 0.56, "accel": 26.0, "boost": 18.0},
     {"cruise": 127.4, "max": 182.0, "pitch": 1.56, "roll": 2.50, "yaw": 0.48, "accel": 26.6, "boost": 19.6},
     {"cruise": 73.5, "max": 87.5, "pitch": 1.74, "roll": 3.40, "yaw": 0.52, "accel": 22.4, "boost": 15.4},
     {"cruise": 136.5, "max": 199.5, "pitch": 1.86, "roll": 3.80, "yaw": 0.56, "accel": 29.4, "boost": 22.4},
@@ -527,7 +527,7 @@ const TOKYO_FLIGHT := [
     {"cruise": 128.0, "max": 184.0, "pitch": 2.05, "roll": 4.25, "yaw": 0.62, "accel": 29.0, "boost": 21.5},
 ]
 var FLIGHT := [
-    {"cruise": 105.0, "max": 150.0, "pitch": 2.15, "roll": 4.35, "yaw": 0.65, "accel": 26.0, "boost": 18.0},
+    {"cruise": 105.0, "max": 150.0, "pitch": 1.85, "roll": 3.65, "yaw": 0.56, "accel": 26.0, "boost": 18.0},
     {"cruise": 127.4, "max": 182.0, "pitch": 1.56, "roll": 2.50, "yaw": 0.48, "accel": 26.6, "boost": 19.6},
     {"cruise": 73.5, "max": 87.5, "pitch": 1.74, "roll": 3.40, "yaw": 0.52, "accel": 22.4, "boost": 15.4},
     {"cruise": 136.5, "max": 199.5, "pitch": 1.86, "roll": 3.80, "yaw": 0.56, "accel": 29.4, "boost": 22.4},
@@ -2070,6 +2070,7 @@ func _notify_aaa_fire(target_id: int, flak_pt: Vector3, was_hit: bool) -> void:
     if (target_id == local_id or (_is_local_wso() and target_id == local_wso_of)) and local_id > 0:
         if flight_audio and not leaving:
             flight_audio.play_bullet_whiz(flak_pt, true, prox)
+            flight_audio.play_aaa_warning(was_hit)
         if combat_hud:
             combat_hud.trigger_aaa_warning(was_hit)
     elif _is_remote_human(target_id):
@@ -2087,6 +2088,7 @@ func _rpc_notify_aaa_fire(flak_pt: Vector3, was_hit: bool) -> void:
         return
     if flight_audio:
         flight_audio.play_bullet_whiz(flak_pt, true, 1.0 if was_hit else 0.78)
+        flight_audio.play_aaa_warning(was_hit)
     if combat_hud:
         combat_hud.trigger_aaa_warning(was_hit)
 
@@ -2147,6 +2149,10 @@ func _update_airfield_aaa_turrets(delta: float) -> void:
             best_pos = vp
             best_vel = Vector3(v.get("velocity", v.get("target_velocity", Vector3.ZERO)))
         if best_id > 0:
+            # Immediate targeting warning the moment an enemy AAA turret locks onto a player
+            if is_srv and int(tur.get("_last_target_id", 0)) != best_id:
+                tur["_last_target_id"] = best_id
+                _notify_aaa_fire(best_id, best_pos, false)
             var dir: Vector3 = (best_pos - t_pos).normalized()
             var want_yaw: float = atan2(-dir.x, -dir.z)
             var want_pitch: float = clampf(asin(clampf(dir.y, -0.2, 0.95)), 0.05, 1.35)
@@ -2174,28 +2180,35 @@ func _update_airfield_aaa_turrets(delta: float) -> void:
                             if _is_net_peer():
                                 _crash_explosion.rpc(best_pos, 1.0)
                             _record_kill_feed(0, best_id, "Base AAA", [])
+        else:
+            tur["_last_target_id"] = 0
 
-func get_enemy_base_defenses(my_team: int) -> Array:
+func get_enemy_base_defenses(my_team: int, viewer_pos: Vector3 = Vector3.INF) -> Array:
     var out: Array = []
     if my_team <= 0:
         return out
+    var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if (viewer_pos.is_finite() and get_world_3d() != null) else null
     for tur in _airfield_aaa_turrets:
         if int(tur.get("team", 0)) != my_team and not bool(tur.get("destroyed", false)):
+            var los_ok: bool = _has_terrain_los(viewer_pos, Vector3(tur.pos) + Vector3.UP * 3.0, space) if space != null else true
             out.append({
                 "kind": "aaa",
                 "pos": tur.pos,
                 "hp": float(tur.get("hp", 45.0)),
                 "max_hp": float(tur.get("max_hp", 45.0)),
                 "destroyed": false,
+                "los": los_ok,
             })
     for bat in _sam_batteries:
         if int(bat.get("team", 0)) != my_team and not bool(bat.get("destroyed", false)):
+            var los_sam: bool = _has_terrain_los(viewer_pos, Vector3(bat.pos) + Vector3.UP * 3.5, space) if space != null else true
             out.append({
                 "kind": "sam",
                 "pos": bat.pos,
                 "hp": float(bat.get("hp", 65.0)),
                 "max_hp": float(bat.get("max_hp", 65.0)),
                 "destroyed": false,
+                "los": los_sam,
             })
     return out
 
@@ -2298,13 +2311,14 @@ func _damage_base_defenses_in_radius(impact_pos: Vector3, inner_r: float, outer_
                 _rpc_base_defense_state.rpc(kind, idx, new_hp, false)
     return any_hit
 
+const TANKER_MAX_HP := 260.0
+const TANKER_RESPAWN_SECONDS := 45.0
+
 func _rebuild_awacs_tankers() -> void:
     _awacs_tankers.clear()
     if is_instance_valid(_awacs_root):
         _awacs_root.queue_free()
         _awacs_root = null
-    if is_dedicated:
-        return
     var rws := get_team_runways()
     var tanker_specs: Array = []
     for rw in rws:
@@ -2324,12 +2338,19 @@ func _rebuild_awacs_tankers() -> void:
         plane_root.name = "AWACS_Team%d" % team_id
         _awacs_root.add_child(plane_root)
 
-        var dome_node: Node3D = CombatPropsBuilder.build_awacs_tanker_airframe(plane_root)
-
-        # Properly anchored curved refueling hose from tail pod -> realistic slatted drogue basket
-        ServiceAssets.build_curved_hose(plane_root, Vector3(0.0, -1.4, 17.5), Vector3(0.0, -4.8, 33.5), 1.35)
-        var drogue: Node3D = ServiceAssets.build_realistic_drogue(plane_root)
-        drogue.position = Vector3(0.0, -4.8, 33.5)
+        var dome_node: Node3D = null
+        var drogue: Node3D = null
+        if not is_dedicated:
+            dome_node = CombatPropsBuilder.build_awacs_tanker_airframe(plane_root)
+            # Properly anchored curved refueling hose from tail pod -> realistic slatted drogue basket
+            ServiceAssets.build_curved_hose(plane_root, Vector3(0.0, -1.4, 17.5), Vector3(0.0, -4.8, 33.5), 1.35)
+            drogue = ServiceAssets.build_realistic_drogue(plane_root)
+            drogue.position = Vector3(0.0, -4.8, 33.5)
+        else:
+            drogue = Node3D.new()
+            drogue.name = "DrogueAnchor"
+            drogue.position = Vector3(0.0, -4.8, 33.5)
+            plane_root.add_child(drogue)
 
         _awacs_tankers.append({
             "team": team_id,
@@ -2338,10 +2359,150 @@ func _rebuild_awacs_tankers() -> void:
             "drogue": drogue,
             "center": orbit_center,
             "radius": orb_rad,
+            "base_angle": 0.0 if team_id == 1 else PI,
             "angle": 0.0 if team_id == 1 else PI,
             "speed": 68.0,
+            "hp": TANKER_MAX_HP,
+            "max_hp": TANKER_MAX_HP,
+            "destroyed": false,
+            "respawn_timer": 0.0,
             "flare_accum": 0.0,
         })
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_tanker_state(idx: int, new_hp: float, is_destroyed: bool) -> void:
+    if idx < 0 or idx >= _awacs_tankers.size():
+        return
+    var tk: Dictionary = _awacs_tankers[idx]
+    var was_dead: bool = bool(tk.get("destroyed", false))
+    tk["hp"] = new_hp
+    tk["destroyed"] = is_destroyed
+    var pnode: Node3D = tk.get("node")
+    if is_instance_valid(pnode):
+        pnode.visible = not is_destroyed
+    if is_destroyed and not was_dead and service_cutscene and service_cutscene.active and service_cutscene.mode == "air_refuel" and _air_refuel_tanker_idx == idx:
+        service_cutscene.stop_cutscene()
+        _air_refuel_tanker_idx = -1
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_request_air_refuel(tanker_idx: int, active_rf: bool) -> void:
+    if not multiplayer.is_server():
+        return
+    var sender_id: int = multiplayer.get_remote_sender_id()
+    if sender_id <= 0 or not players.has(sender_id):
+        return
+    var p: Dictionary = players[sender_id]
+    if active_rf and tanker_idx >= 0 and tanker_idx < _awacs_tankers.size():
+        var tk: Dictionary = _awacs_tankers[tanker_idx]
+        if bool(tk.get("destroyed", false)):
+            return
+        var p_team: int = int(p.get("team", 0))
+        var tk_team: int = int(tk.get("team", 0))
+        if _is_tdm_mode() and tk_team > 0 and p_team != tk_team:
+            return
+        p["air_refuel_tanker"] = tanker_idx
+        p["air_refuel_timer"] = 4.6
+    else:
+        p["air_refuel_tanker"] = -1
+        p["air_refuel_timer"] = 0.0
+
+func _damage_tanker(idx: int, dmg: float, attacker_id: int, weapon_name: String) -> bool:
+    if idx < 0 or idx >= _awacs_tankers.size() or dmg <= 0.0:
+        return false
+    var tk: Dictionary = _awacs_tankers[idx]
+    if bool(tk.get("destroyed", false)):
+        return false
+    var tk_team: int = int(tk.get("team", 0))
+    var att_team: int = 0
+    if attacker_id > 0:
+        if players.has(attacker_id):
+            att_team = int(players[attacker_id].get("team", 0))
+        elif combat_manager and combat_manager.wso_states.has(attacker_id):
+            att_team = int(combat_manager.wso_states[attacker_id].get("team", 0))
+    if _is_tdm_mode() and tk_team > 0 and att_team == tk_team:
+        return false
+    var new_hp: float = maxf(0.0, float(tk.get("hp", TANKER_MAX_HP)) - dmg)
+    tk["hp"] = new_hp
+    var killed: bool = new_hp <= 0.0
+    var pnode: Node3D = tk.get("node")
+    var tpos: Vector3 = pnode.global_position if is_instance_valid(pnode) else Vector3(tk.center)
+    if attacker_id > 0:
+        _notify_hit_confirm(attacker_id, dmg >= 20.0, killed)
+    if killed:
+        tk["destroyed"] = true
+        tk["respawn_timer"] = TANKER_RESPAWN_SECONDS
+        if is_instance_valid(pnode):
+            pnode.visible = false
+        _crash_explosion(tpos, 3.2)
+        if _is_net_peer() and multiplayer.is_server():
+            _crash_explosion.rpc(tpos, 3.2)
+        # Abort any players currently formation-locked to this tanker
+        for pid in players:
+            if int(players[pid].get("air_refuel_tanker", -1)) == idx:
+                players[pid]["air_refuel_tanker"] = -1
+                players[pid]["air_refuel_timer"] = 0.0
+        if service_cutscene and service_cutscene.active and service_cutscene.mode == "air_refuel" and _air_refuel_tanker_idx == idx:
+            service_cutscene.stop_cutscene()
+            _air_refuel_tanker_idx = -1
+        var killer_name: String = _get_pilot_name(attacker_id) if attacker_id > 0 else "Combat"
+        var kf_msg: String = "%s shot down %s AWACS TANKER (%s)!" % [killer_name, ("BLUE" if tk_team == 1 else "RED") if tk_team > 0 else "", weapon_name]
+        _send_hud_toast(0, kf_msg)
+        if attacker_id == local_id and combat_hud:
+            combat_hud.push_score_popup("+200 TANKER DESTROYED", Color("ffcf40"))
+    if _is_net_peer() and multiplayer.is_server():
+        _rpc_tanker_state.rpc(idx, new_hp, killed)
+    return true
+
+func _damage_tankers_in_radius(impact_pos: Vector3, inner_r: float, outer_r: float, raw_damage: float, attacker_id: int, weapon_name: String) -> bool:
+    var hit_any := false
+    for i in range(_awacs_tankers.size()):
+        var tk: Dictionary = _awacs_tankers[i]
+        if bool(tk.get("destroyed", false)):
+            continue
+        var pnode: Node3D = tk.get("node")
+        if not is_instance_valid(pnode):
+            continue
+        var d: float = pnode.global_position.distance_to(impact_pos)
+        var eff_outer: float = outer_r + 18.0
+        if d <= eff_outer:
+            var frac: float = 1.0 if d <= (inner_r + 12.0) else clampf(1.0 - (d - (inner_r + 12.0)) / maxf(1.0, eff_outer - (inner_r + 12.0)), 0.15, 1.0)
+            if _damage_tanker(i, raw_damage * frac, attacker_id, weapon_name):
+                hit_any = true
+    return hit_any
+
+func _check_projectiles_hit_tankers() -> void:
+    if not combat_manager or _awacs_tankers.is_empty():
+        return
+    var projs: Array = combat_manager.active_projectiles
+    var pi := projs.size() - 1
+    while pi >= 0:
+        var pr: Dictionary = projs[pi]
+        var ppos: Vector3 = pr.get("pos", Vector3.ZERO)
+        var powner: int = int(pr.get("owner_id", 0))
+        var pdmg: float = float(pr.get("damage", 12.0))
+        var pkind: String = str(pr.get("type", pr.get("kind", "gun")))
+        var hit_tk := false
+        for ti in range(_awacs_tankers.size()):
+            var tk: Dictionary = _awacs_tankers[ti]
+            if bool(tk.get("destroyed", false)):
+                continue
+            var pnode: Node3D = tk.get("node")
+            if not is_instance_valid(pnode):
+                continue
+            if ppos.distance_squared_to(pnode.global_position) <= 324.0: # 18m fuselage/wing hit sphere
+                var wname: String = "Missile" if pkind.contains("missile") else ("Rocket" if pkind.contains("rocket") else ("Cannon" if bool(pr.get("is_cannon", false)) else "Guns"))
+                if _damage_tanker(ti, pdmg, powner, wname):
+                    hit_tk = true
+                    if pkind.contains("missile") or pkind.contains("rocket"):
+                        _crash_explosion(ppos, 1.0)
+                        if _is_net_peer() and multiplayer.is_server():
+                            _crash_explosion.rpc(ppos, 1.0)
+                    break
+        if hit_tk:
+            if _is_net_peer() and multiplayer.is_server() and pr.has("id"):
+                _stop_client_bullet_rpc.rpc(int(pr.get("id", 0)))
+            projs.remove_at(pi)
+        pi -= 1
 
 func _update_awacs_tankers(delta: float) -> void:
     if _awacs_tankers.is_empty():
@@ -2353,15 +2514,33 @@ func _update_awacs_tankers(delta: float) -> void:
     var local_pos: Vector3 = visuals[local_host_id].node.global_position if (local_host_id > 0 and visuals.has(local_host_id) and is_instance_valid(visuals[local_host_id].get("node"))) else Vector3.ZERO
     var best_hud_state: Dictionary = {}
     var best_hud_dist: float = 99999.0
+    var enemy_tanker_hud: Array = []
 
-    for tk in _awacs_tankers:
+    for tk_idx in range(_awacs_tankers.size()):
+        var tk: Dictionary = _awacs_tankers[tk_idx]
         var pnode: Node3D = tk.get("node")
         if not is_instance_valid(pnode):
             continue
+        if bool(tk.get("destroyed", false)):
+            pnode.visible = false
+            if multiplayer.is_server() and session_phase == SessionPhase.IN_MATCH:
+                tk["respawn_timer"] = maxf(0.0, float(tk.get("respawn_timer", 0.0)) - delta)
+                if float(tk["respawn_timer"]) <= 0.0:
+                    tk["destroyed"] = false
+                    tk["hp"] = TANKER_MAX_HP
+                    pnode.visible = true
+                    if _is_net_peer():
+                        _rpc_tanker_state.rpc(tk_idx, TANKER_MAX_HP, false)
+                    var tk_t_r: int = int(tk.get("team", 0))
+                    _send_hud_toast(0, "%s AWACS TANKER BACK ON STATION!" % (("BLUE" if tk_t_r == 1 else "RED") if tk_t_r > 0 else ""))
+            continue
+        pnode.visible = true
         var rad: float = float(tk.radius)
         var omega: float = float(tk.speed) / rad
-        tk.angle = fposmod(float(tk.angle) + omega * delta, TAU)
-        var ang: float = float(tk.angle)
+        # Deterministic orbit phase synced to match_time so server & all clients see the exact same tanker position!
+        var base_a: float = float(tk.get("base_angle", 0.0))
+        var ang: float = fposmod(base_a + omega * match_time, TAU) if session_phase == SessionPhase.IN_MATCH else fposmod(float(tk.angle) + omega * delta, TAU)
+        tk.angle = ang
         var c: Vector3 = tk.center
         var pos := Vector3(c.x + cos(ang) * rad, c.y, c.z + sin(ang) * rad)
         var tangent := Vector3(-sin(ang), 0.0, cos(ang)).normalized()
@@ -2373,19 +2552,40 @@ func _update_awacs_tankers(delta: float) -> void:
             dnode.rotation.y += delta * 1.4
 
         var drogue_node: Node3D = tk.get("drogue")
-        var drogue_pos: Vector3 = drogue_node.global_position if is_instance_valid(drogue_node) else pos
+        var drogue_pos: Vector3 = drogue_node.global_position if is_instance_valid(drogue_node) else (pos - tangent * 33.5 + Vector3(0.0, -4.8, 0.0))
         var tk_team: int = int(tk.team)
         var any_connected := false
+        var right_t := tangent.cross(Vector3.UP).normalized()
+        var lock_pos: Vector3 = drogue_pos - tangent * 3.15 - right_t * 0.42 + Vector3(0.0, -0.35, 0.0)
 
-        # Server-side Aerial Refueling & Field Repair for friendly jets flying behind the drogue
+        # Server-side Aerial Refueling, Formation Lock & Enemy Collision Detection
         if multiplayer.is_server() and session_phase == SessionPhase.IN_MATCH and combat_manager:
             for pid in players:
                 var p: Dictionary = players[pid]
                 if bool(p.get("destroyed", false)) or not is_instance_valid(p.get("node")):
                     continue
                 var p_team: int = int(p.get("team", 0))
-                if _is_tdm_mode() and tk_team > 0 and p_team != tk_team:
+                var is_enemy_plane: bool = _is_tdm_mode() and tk_team > 0 and p_team > 0 and p_team != tk_team
+                if is_enemy_plane:
+                    # Enemy aircraft colliding with the tanker fuselage/wings takes a catastrophic crash and heavily damages the tanker!
+                    if p.node.global_position.distance_to(pos) <= 20.0:
+                        var push_n: Vector3 = (p.node.global_position - pos).normalized()
+                        if push_n.length_squared() < 0.01:
+                            push_n = Vector3.UP
+                        _damage_tanker(tk_idx, 140.0, int(pid), "Collision")
+                        _trigger_catastrophic_crash(p, pos, push_n)
+                        continue
                     continue
+                # Server-authoritative formation lock for remote/local pilots in air_refuel cutscene
+                if int(p.get("air_refuel_tanker", -1)) == tk_idx and float(p.get("air_refuel_timer", 0.0)) > 0.0:
+                    p["air_refuel_timer"] = maxf(0.0, float(p.get("air_refuel_timer", 0.0)) - delta)
+                    p.node.position = p.node.position.lerp(lock_pos, clampf(delta * 8.0, 0.0, 1.0))
+                    p.node.look_at(p.node.position + tangent * 40.0, Vector3.UP)
+                    p.speed = float(tk.speed)
+                    p.velocity = tangent * float(tk.speed)
+                    p["boost"] = minf(1.0, float(p.get("boost", 0.5)) + delta * 0.35)
+                    if float(p["air_refuel_timer"]) <= 0.0:
+                        p["air_refuel_tanker"] = -1
                 if p.node.global_position.distance_to(drogue_pos) <= 78.0:
                     any_connected = true
                     p["boost"] = minf(1.0, float(p.get("boost", 0.5)) + delta * 0.25)
@@ -2398,7 +2598,6 @@ func _update_awacs_tankers(delta: float) -> void:
                     if combat_manager.combat_states.has(pid):
                         var cs: Dictionary = combat_manager.combat_states[pid]
                         cs["hp"] = new_h
-                        # Slowly replenish flares (+1 every 2.5s) while connected to tanker
                         var fa: float = float(p.get("_tanker_flare_acc", 0.0)) + delta
                         if fa >= 2.5:
                             fa -= 2.5
@@ -2424,7 +2623,8 @@ func _update_awacs_tankers(delta: float) -> void:
             gr_mat.albedo_color = Color(0.55, 1.0, 1.0, 0.85) if any_connected else Color(0.24, 1.0, 0.65, 0.45 + 0.15 * sin(t_p))
 
         # Local pilot HUD beacon & connected indicator + In-Air Refueling Cutscene trigger & autopilot lock
-        if local_host_id > 0 and (not _is_tdm_mode() or tk_team == 0 or local_team == tk_team):
+        var is_friendly_tk: bool = (not _is_tdm_mode() or tk_team == 0 or local_team == tk_team)
+        if local_host_id > 0 and is_friendly_tk:
             var ld: float = local_pos.distance_to(drogue_pos)
             if ld < best_hud_dist:
                 best_hud_dist = ld
@@ -2432,20 +2632,23 @@ func _update_awacs_tankers(delta: float) -> void:
                     "pos": drogue_pos,
                     "dist_m": ld,
                     "connected": ld <= 78.0 and session_phase == SessionPhase.IN_MATCH,
+                    "hp": float(tk.get("hp", TANKER_MAX_HP)),
+                    "max_hp": float(tk.get("max_hp", TANKER_MAX_HP)),
                 }
-            # Trigger 4.5s autopilot-locked Aerial Refueling Cutscene when approaching drogue while needing fuel/hull/flares (pilots only, never hijack WSO camera)
             var is_local_pilot: bool = (not _is_local_wso()) and local_id > 0 and local_host_id == local_id
             if is_local_pilot and service_cutscene and not service_cutscene.active and _air_refuel_cooldown <= 0.0 and session_phase == SessionPhase.IN_MATCH and ld <= 64.0 and visuals.has(local_host_id):
                 var lv_rf: Dictionary = visuals[local_host_id]
                 var needs_rf: bool = float(lv_rf.get("boost", 1.0)) < 0.92 or float(lv_rf.get("hp", 100.0)) < float(lv_rf.get("max_hp", 100.0)) - 1.0 or int(lv_rf.get("flare_charges", 4)) < int(lv_rf.get("max_flare_charges", 4))
                 if needs_rf and not bool(lv_rf.get("destroyed", false)) and is_instance_valid(lv_rf.get("node")):
-                    _air_refuel_tanker_idx = _awacs_tankers.find(tk)
+                    _air_refuel_tanker_idx = tk_idx
                     service_cutscene.start_air_refuel_cutscene(lv_rf.node, drogue_node, int(lv_rf.get("type", 0)), 4.5)
-            # Smooth autopilot formation lock behind the AWACS drogue during the in-air refueling cutscene
-            if is_local_pilot and service_cutscene and service_cutscene.active and service_cutscene.mode == "air_refuel" and _air_refuel_tanker_idx == _awacs_tankers.find(tk):
-                # Position fighter so its right-nose refueling probe tip aligns cleanly into the slatted drogue basket
-                var right_t := tangent.cross(Vector3.UP).normalized()
-                var lock_pos: Vector3 = drogue_pos - tangent * 3.15 - right_t * 0.42 + Vector3(0.0, -0.35, 0.0)
+                    if not multiplayer.is_server() and _is_net_peer():
+                        _rpc_request_air_refuel.rpc_id(1, tk_idx, true)
+                    elif players.has(local_host_id):
+                        players[local_host_id]["air_refuel_tanker"] = tk_idx
+                        players[local_host_id]["air_refuel_timer"] = 4.6
+            # Smooth local formation lock behind the AWACS drogue during the in-air refueling cutscene
+            if is_local_pilot and service_cutscene and service_cutscene.active and service_cutscene.mode == "air_refuel" and _air_refuel_tanker_idx == tk_idx:
                 if players.has(local_host_id) and is_instance_valid(players[local_host_id].get("node")):
                     var lp_s: Dictionary = players[local_host_id]
                     lp_s.node.position = lp_s.node.position.lerp(lock_pos, clampf(delta * 8.0, 0.0, 1.0))
@@ -2456,12 +2659,21 @@ func _update_awacs_tankers(delta: float) -> void:
                 elif visuals.has(local_host_id) and is_instance_valid(visuals[local_host_id].get("node")):
                     var lv_lock: Dictionary = visuals[local_host_id]
                     var lv_n: Node3D = lv_lock.node
-                    lv_n.position = lv_n.position.lerp(lock_pos, clampf(delta * 8.0, 0.0, 1.0))
+                    lv_n.position = lv_n.position.lerp(lock_pos, clampf(delta * 10.0, 0.0, 1.0))
                     lv_n.look_at(lv_n.position + tangent * 40.0, Vector3.UP)
                     lv_lock["target_position"] = lv_n.position
                     lv_lock["target_basis"] = lv_n.basis
                     lv_lock["speed"] = float(tk.speed)
+        elif local_host_id > 0 and not is_friendly_tk:
+            enemy_tanker_hud.append({
+                "pos": pos,
+                "dist_m": local_pos.distance_to(pos),
+                "hp": float(tk.get("hp", TANKER_MAX_HP)),
+                "max_hp": float(tk.get("max_hp", TANKER_MAX_HP)),
+            })
     if combat_hud:
+        if not enemy_tanker_hud.is_empty():
+            best_hud_state["enemies"] = enemy_tanker_hud
         combat_hud.tanker_hud_state = best_hud_state
 
 func _rebuild_sam_batteries() -> void:
@@ -3074,16 +3286,20 @@ func _is_on_friendly_runway(pos: Vector3, team: int) -> Dictionary:
     for rw in runways:
         if team > 0 and int(rw.get("team", 1)) != team:
             continue
-        var center: Vector3 = rw.get("center", Vector3.ZERO)
-        if absf(pos.y - center.y) > 12.0:
-            continue
         var heading: float = float(rw.get("heading", 0.0))
         var rw_basis := Basis(Vector3.UP, heading)
-        var local_off: Vector3 = rw_basis.inverse() * (pos - center)
-        var half_w: float = float(rw.get("width", 44.0)) * 0.85
-        var half_l: float = float(rw.get("length", 620.0)) * 0.56
-        if absf(local_off.x) <= half_w and absf(local_off.z) <= half_l:
-            return rw
+        var half_w: float = float(rw.get("width", 44.0)) * 1.15
+        var half_l: float = float(rw.get("length", 620.0)) * 0.62
+        var centers: Array = [rw.get("center", Vector3.ZERO)]
+        for ec in rw.get("extra_centers", []):
+            centers.append(ec)
+        for c_var in centers:
+            var center: Vector3 = c_var
+            if absf(pos.y - center.y) > 12.0:
+                continue
+            var local_off: Vector3 = rw_basis.inverse() * (pos - center)
+            if absf(local_off.x) <= half_w and absf(local_off.z) <= half_l:
+                return rw
     return {}
 
 func _coastal_enabled() -> bool:
@@ -5084,7 +5300,8 @@ func _process(delta: float) -> void:
     for id in visuals:
         var v: Dictionary = visuals[id]
         var plane: Node3D = v.node
-        if is_remote_client and not v.get("destroyed", false):
+        var air_refuel_locked: bool = (id == local_id and service_cutscene != null and service_cutscene.active and service_cutscene.mode == "air_refuel")
+        if is_remote_client and not v.get("destroyed", false) and not air_refuel_locked:
             var sampled: Dictionary = _sample_visual_interp_buffer(v, _client_render_clock)
             if not sampled.is_empty():
                 plane.position = sampled.p
@@ -5346,7 +5563,16 @@ func _process(delta: float) -> void:
                 var ctl: Vector3 = players[id].get("controls", Vector3.ZERO)
                 pitch_v = clampf(absf(ctl.x), 0.0, 1.0)
                 yaw_v = clampf(ctl.z, -1.0, 1.0)
-            pose.set_pose(th_v, maxf(pitch_v * 0.65, brk_v), yaw_v, maxf(brk_v, pitch_v * 0.5))
+            # Smooth control-surface deflection & damp F-16 (type 0) morph amplitude so the airframe stays crisp and rigid
+            var pose_blend: float = 1.0 - exp(-10.0 * delta)
+            var surf_scale: float = 0.30 if int(v.get("type", 0)) == 0 else 1.0
+            var sm_dep: float = lerpf(float(v.get("_pose_dep", 0.0)), maxf(pitch_v * 0.65, brk_v) * surf_scale, pose_blend)
+            var sm_yaw: float = lerpf(float(v.get("_pose_yaw", 0.0)), yaw_v * surf_scale, pose_blend)
+            var sm_flp: float = lerpf(float(v.get("_pose_flp", 0.0)), maxf(brk_v, pitch_v * 0.5) * surf_scale, pose_blend)
+            v["_pose_dep"] = sm_dep
+            v["_pose_yaw"] = sm_yaw
+            v["_pose_flp"] = sm_flp
+            pose.set_pose(th_v, sm_dep, sm_yaw, sm_flp)
     _update_airfield_aaa_turrets(delta)
     _update_awacs_tankers(delta)
     _update_sam_batteries(delta)
@@ -5386,6 +5612,11 @@ func _process(delta: float) -> void:
                         service_cutscene.stop_cutscene()
                         _air_refuel_tanker_idx = -1
                         _air_refuel_cooldown = 10.0
+                        if not multiplayer.is_server() and _is_net_peer():
+                            _rpc_request_air_refuel.rpc_id(1, -1, false)
+                        elif players.has(local_id):
+                            players[local_id]["air_refuel_tanker"] = -1
+                            players[local_id]["air_refuel_timer"] = 0.0
                         if camera and is_instance_valid(camera):
                             camera.near = 5.0
                             camera.fov = configured_fov
@@ -5419,6 +5650,11 @@ func _process(delta: float) -> void:
                             elif service_cutscene.mode == "air_refuel":
                                 _air_refuel_tanker_idx = -1
                                 _air_refuel_cooldown = 10.0
+                                if not multiplayer.is_server() and _is_net_peer():
+                                    _rpc_request_air_refuel.rpc_id(1, -1, false)
+                                elif players.has(local_id):
+                                    players[local_id]["air_refuel_tanker"] = -1
+                                    players[local_id]["air_refuel_timer"] = 0.0
                         if camera and is_instance_valid(camera):
                             camera.near = 5.0
                             camera.fov = configured_fov
@@ -8979,6 +9215,24 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
         if is_rlm and fire_res.get("success", false):
             # This muzzle is already at the end of the aircraft's physics step.
             combat_manager.active_projectiles[-1]["defer_first_sweep"] = true
+        elif not is_rlm and fire_res.get("success", false) and not bool(fire_res.get("hit", false)) and not _awacs_tankers.is_empty():
+            # Arcade hitscan: check ray against live enemy AWACS tankers
+            var ray_dir_tk: Vector3 = fire_dir.normalized()
+            var dmg_tk: float = 22.0 if p_wpn == 1 else 10.0
+            for ti_h in range(_awacs_tankers.size()):
+                var tk_h: Dictionary = _awacs_tankers[ti_h]
+                if bool(tk_h.get("destroyed", false)):
+                    continue
+                var tn_h: Node3D = tk_h.get("node")
+                if not is_instance_valid(tn_h):
+                    continue
+                var to_tk: Vector3 = tn_h.global_position - muzzle_pos
+                var proj_t: float = to_tk.dot(ray_dir_tk)
+                if proj_t > 10.0 and proj_t < 1500.0:
+                    var perp_sq: float = (to_tk - ray_dir_tk * proj_t).length_squared()
+                    if perp_sq <= 324.0: # 18m fuselage/wing hit envelope
+                        if _damage_tanker(ti_h, dmg_tk, id, "Cannon" if p_wpn == 1 else "Guns"):
+                            break
         var is_cannon: bool = (p_wpn == 1)
         _play_combat_sfx(muzzle_pos, "cannon" if is_cannon else "gun")
         if _is_net_peer() and multiplayer.is_server():
@@ -9422,12 +9676,14 @@ func _physics_process(delta: float) -> void:
                 else:
                     p["regen_active"] = false
 
-                # Progressive Airfield Rearm & Repair when at a complete stop (< 1.5 m/s) on friendly runway (8s total, ticks every 1s so pilots can scramble early!)
+                # Progressive Airfield Rearm & Repair when slowed/stopped (< 3.5 m/s) on friendly runway in either direction (7s total, ticks every 1s so pilots can scramble early!)
                 var rw_any: Dictionary = _is_on_friendly_runway(p.node.position, int(p.get("team", 0))) if (bool(p.get("on_ground", false)) and takeoff_countdown <= 0.0) else {}
-                p["on_friendly_runway"] = not rw_any.is_empty() and combat_manager.needs_rearm_or_repair(id)
-                var rw_hit: Dictionary = rw_any if float(p.speed) < 1.5 else {}
+                var p_boost_lvl: float = float(p.get("boost", 1.0))
+                var needs_service: bool = combat_manager.needs_rearm_or_repair(id, p_boost_lvl)
+                p["on_friendly_runway"] = not rw_any.is_empty() and needs_service
+                var rw_hit: Dictionary = rw_any if float(p.speed) < 3.5 else {}
                 var prev_rp: float = float(p.get("rearm_progress", 0.0))
-                if not rw_hit.is_empty() and (combat_manager.needs_rearm_or_repair(id) or prev_rp > 0.001):
+                if not rw_hit.is_empty() and (needs_service or prev_rp > 0.001):
                     var rp: float = prev_rp + delta / AIRFIELD_REARM_SECONDS
                     # Brief service invulnerability during runway rearm/repair cutscene
                     p["spawn_invuln"] = maxf(float(p.get("spawn_invuln", 0.0)), 0.35)
@@ -9442,6 +9698,7 @@ func _physics_process(delta: float) -> void:
                     if rp >= 1.0:
                         combat_manager.rearm_and_repair(id)
                         p.hp = p.get("max_hp", 100.0)
+                        p["boost"] = 1.0
                         p["rearm_progress"] = 0.0
                         p["_rearm_tick_sec"] = 0.0
                         p["on_friendly_runway"] = false
@@ -9476,6 +9733,7 @@ func _physics_process(delta: float) -> void:
                     if not players[id].get("destroyed", false):
                         _fire_primary_tick(id, players[id], delta, space, true)
             var proj_events: Array = combat_manager.update_projectiles(delta, space, players)
+            _check_projectiles_hit_tankers()
             for ev in proj_events:
                 var ev_type: String = str(ev.get("event", ""))
                 if is_rlm and (ev_type == "bullet_hit" or ev_type == "bullet_wall") and _is_net_peer() and multiplayer.is_server():
@@ -9525,6 +9783,7 @@ func _physics_process(delta: float) -> void:
                         if _is_attack_defend_mode():
                             _damage_ground_targets_in_radius(ev_pos, 22.0, 65.0, 250.0, ev_owner, "GBU-31")
                         _damage_base_defenses_in_radius(ev_pos, 22.0, 65.0, 250.0, ev_owner, "GBU-31")
+                        _damage_tankers_in_radius(ev_pos, 22.0, 65.0, 250.0, ev_owner, "GBU-31")
                     elif ev_type == "bomb_impact":
                         var b_outer: float = float(ev.get("radius", 38.0))
                         var b_inner: float = b_outer * 0.42
@@ -9533,12 +9792,15 @@ func _physics_process(delta: float) -> void:
                         if _is_attack_defend_mode():
                             _damage_ground_targets_in_radius(ev_pos, b_inner, b_outer, b_dmg, ev_owner, b_wpn)
                         _damage_base_defenses_in_radius(ev_pos, b_inner, b_outer, b_dmg, ev_owner, b_wpn)
+                        _damage_tankers_in_radius(ev_pos, b_inner, b_outer, b_dmg, ev_owner, b_wpn)
                     elif ev_type == "rocket_impact":
                         if _is_attack_defend_mode():
                             _damage_ground_targets_in_radius(ev_pos, 5.0, 15.0, 180.0, ev_owner, "Rocket")
                         _damage_base_defenses_in_radius(ev_pos, 5.0, 15.0, 180.0, ev_owner, "Rocket")
+                        _damage_tankers_in_radius(ev_pos, 5.0, 15.0, 180.0, ev_owner, "Rocket")
                     elif ev_type == "missile_impact":
                         _damage_base_defenses_in_radius(ev_pos, 5.0, 14.0, 85.0, ev_owner, str(ev.get("weapon_name", "Missile")))
+                        _damage_tankers_in_radius(ev_pos, 5.0, 14.0, 85.0, ev_owner, str(ev.get("weapon_name", "Missile")))
                 var should_explode: bool = bool(ev.get("killed", false)) or is_bomb_blast or ev_type == "missile_hit" or ev_type == "missile_impact" or ev_type == "missile_decoyed_detonation"
                 if should_explode:
                     var k_pos: Vector3 = ev.get("pos", Vector3.ZERO)
@@ -9975,8 +10237,10 @@ func _sample_visual_interp_buffer(v: Dictionary, render_t: float) -> Dictionary:
         var q_ext: Quaternion = q_last
         if ang > 0.0001 and ang < 1.2:
             var axis: Vector3 = dq.get_axis()
-            var ext_ang: float = minf(ang * (ext / seg_dt), 0.35)
-            q_ext = (q_last * Quaternion(axis, ext_ang)).normalized()
+            var axis_len: float = axis.length()
+            if axis_len > 0.001:
+                var ext_ang: float = minf(ang * (ext / seg_dt), 0.35)
+                q_ext = (q_last * Quaternion(axis / axis_len, ext_ang)).normalized()
         return {"p": p_ext, "q": q_ext}
     # Find bracketing snapshots A (t_a <= render_t) and B (t_b >= render_t)
     for i in range(n - 1):
@@ -10474,11 +10738,11 @@ func _fly(state: Dictionary, delta: float) -> void:
         var horiz_spd: float = maxf(0.0, Vector3(state.velocity.x, 0.0, state.velocity.z).dot(fwd_flat))
 
         var wheel_braking: bool = state.brake or state.throttle < 0.08 or takeoff_countdown > 0.0
-        var accel_fwd: float = 0.0 if takeoff_countdown > 0.0 else (thrust_accel * state.throttle + boost_accel * burn)
+        var accel_fwd: float = 0.0 if (takeoff_countdown > 0.0 or state.brake) else (thrust_accel * state.throttle + boost_accel * burn)
         var roll_drag: float = (0.025 + 0.05 * gear_progress) * horiz_spd
-        var brake_decel: float = (1.25 * horiz_spd + 9.0) if wheel_braking else 0.0
+        var brake_decel: float = (1.65 * horiz_spd + 16.0) if wheel_braking else 0.0
         var new_spd: float = maxf(0.0, horiz_spd + (accel_fwd - roll_drag - brake_decel) * delta)
-        if new_spd < 0.8 and state.throttle < 0.12 and not state.boosting:
+        if new_spd < 1.2 and (state.brake or (state.throttle < 0.12 and not state.boosting)):
             new_spd = 0.0
 
         # Smooth gradual liftoff: once speed >= takeoff_speed and nose rotates up (or wing lift exceeds weight),

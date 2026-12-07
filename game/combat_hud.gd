@@ -2770,7 +2770,7 @@ func _draw_base_defense_diamonds(plane_pos: Vector3, vp_size: Vector2, team_over
 	var my_team: int = team_override if team_override > 0 else int(local_visual_ref.get("team", 0))
 	if my_team <= 0:
 		return
-	var defs: Array = main_sc.get_enemy_base_defenses(my_team)
+	var defs: Array = main_sc.get_enemy_base_defenses(my_team, plane_pos)
 	if defs.is_empty():
 		return
 	var font := ThemeDB.fallback_font
@@ -2786,22 +2786,42 @@ func _draw_base_defense_diamonds(plane_pos: Vector3, vp_size: Vector2, team_over
 			continue
 		var sp: Vector2 = pr.screen_pos
 		var is_sam: bool = str(d.get("kind", "aaa")) == "sam"
-		var dcol: Color = Color(1.0, 0.45, 0.16, 0.92) if is_sam else Color(1.0, 0.72, 0.22, 0.92)
-		var sz: float = 6.5
-		var dpts := PackedVector2Array([
-			sp + Vector2(0.0, -sz),
-			sp + Vector2(sz, 0.0),
-			sp + Vector2(0.0, sz),
-			sp + Vector2(-sz, 0.0),
-			sp + Vector2(0.0, -sz),
-		])
-		draw_polyline(dpts, dcol, 1.5, true)
+		var has_los: bool = bool(d.get("los", true))
+		var base_col: Color = Color(1.0, 0.45, 0.16, 0.94) if is_sam else Color(1.0, 0.76, 0.22, 0.94)
+		var dcol: Color = base_col if has_los else Color(base_col.r * 0.72, base_col.g * 0.72, base_col.b * 0.75, 0.40)
+		var sz: float = 6.5 if has_los else 5.8
+		if has_los:
+			var dpts := PackedVector2Array([
+				sp + Vector2(0.0, -sz),
+				sp + Vector2(sz, 0.0),
+				sp + Vector2(0.0, sz),
+				sp + Vector2(-sz, 0.0),
+				sp + Vector2(0.0, -sz),
+			])
+			draw_polyline(dpts, dcol, 1.6, true)
+			# Pulsing hot center dot when exposed AAA/SAM is within lethal range
+			var threat_range: float = 1600.0 if is_sam else 820.0
+			if dist_m <= threat_range:
+				var pulse_r: float = 2.0 + 0.9 * absf(sin(time_elapsed * 9.0))
+				draw_circle(sp, pulse_r, Color(1.0, 0.25, 0.16, 0.95))
+		else:
+			# Behind terrain: broken/dashed diamond + diagonal occlusion slash so terrain cover is unmistakable
+			var top_p := sp + Vector2(0.0, -sz)
+			var right_p := sp + Vector2(sz, 0.0)
+			var bot_p := sp + Vector2(0.0, sz)
+			var left_p := sp + Vector2(-sz, 0.0)
+			draw_line(top_p, top_p.lerp(right_p, 0.48), dcol, 1.3, true)
+			draw_line(right_p, right_p.lerp(bot_p, 0.48), dcol, 1.3, true)
+			draw_line(bot_p, bot_p.lerp(left_p, 0.48), dcol, 1.3, true)
+			draw_line(left_p, left_p.lerp(top_p, 0.48), dcol, 1.3, true)
+			draw_line(sp + Vector2(-sz * 0.75, sz * 0.75), sp + Vector2(sz * 0.75, -sz * 0.75), dcol, 1.1, true)
 		var dist_str: String = "%.1f MI" % (dist_m * 0.000621371) if dist_m >= 500.0 else "%d FT" % roundi(dist_m * 3.28084)
-		var lbl: String = ("SAM" if is_sam else "AAA") + " · " + dist_str
-		draw_string(font, sp + Vector2(-56.0, -10.5), lbl, HORIZONTAL_ALIGNMENT_CENTER, 112.0, 9, dcol)
+		var tag: String = ("SAM" if is_sam else "AAA") + ("" if has_los else " [MASKED]")
+		var lbl: String = tag + " · " + dist_str
+		draw_string(font, sp + Vector2(-68.0, -10.5), lbl, HORIZONTAL_ALIGNMENT_CENTER, 136.0, 9, dcol)
 		var hp_ratio: float = clampf(float(d.get("hp", 1.0)) / maxf(1.0, float(d.get("max_hp", 1.0))), 0.0, 1.0)
 		var hbw: float = 26.0
-		draw_rect(Rect2(sp + Vector2(-hbw * 0.5, 9.0), Vector2(hbw, 3.0)), Color(0.02, 0.04, 0.06, 0.85))
+		draw_rect(Rect2(sp + Vector2(-hbw * 0.5, 9.0), Vector2(hbw, 3.0)), Color(0.02, 0.04, 0.06, 0.85 if has_los else 0.42))
 		draw_rect(Rect2(sp + Vector2(-hbw * 0.5, 9.0), Vector2(hbw * hp_ratio, 3.0)), dcol)
 
 func _draw_aaa_warning_overlay(vp_size: Vector2, top_y: float) -> float:
@@ -3321,18 +3341,42 @@ func _draw_awacs_and_streak_overlays(plane_pos: Vector3, _plane_basis: Basis, vp
 			slot_i += 1
 		pop_idx -= 1
 
-	# 5. Friendly AWACS Tanker 3D Beacon & Aerial Refueling Connected Bar
+	# 5. Friendly AWACS Tanker 3D Beacon, HP Bar & Enemy Tanker Target Diamond
 	if not tanker_hud_state.is_empty():
 		var t_pos_w: Vector3 = tanker_hud_state.get("pos", Vector3.ZERO)
 		var t_dist: float = float(tanker_hud_state.get("dist_m", 9999.0))
 		var t_conn: bool = bool(tanker_hud_state.get("connected", false))
-		if camera_ref and t_dist < 4500.0:
+		if camera_ref and t_pos_w != Vector3.ZERO and t_dist < 4500.0:
 			var tpr := project_world_to_screen(camera_ref, t_pos_w, vp_size, 36.0)
 			if not tpr.is_behind:
 				var tp: Vector2 = tpr.screen_pos
 				var tcol := Color(0.26, 1.0, 0.72, 0.92)
 				draw_arc(tp, 9.0, 0.0, TAU, 16, tcol, 1.6, true)
 				draw_string(font, tp + Vector2(13.0, 4.0), "TANKER  %.1fKM" % (t_dist / 1000.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, tcol)
+				var tk_hp: float = float(tanker_hud_state.get("hp", 260.0))
+				var tk_max: float = maxf(1.0, float(tanker_hud_state.get("max_hp", 260.0)))
+				if tk_hp < tk_max - 1.0:
+					var hbw_t: float = 36.0
+					draw_rect(Rect2(tp + Vector2(-hbw_t * 0.5, 13.0), Vector2(hbw_t, 3.5)), Color(0.02, 0.05, 0.06, 0.85))
+					draw_rect(Rect2(tp + Vector2(-hbw_t * 0.5, 13.0), Vector2(hbw_t * clampf(tk_hp / tk_max, 0.0, 1.0), 3.5)), tcol)
+		if camera_ref and tanker_hud_state.has("enemies"):
+			for etk in tanker_hud_state["enemies"]:
+				var edist: float = float(etk.get("dist_m", 9999.0))
+				if edist > 3800.0:
+					continue
+				var epos: Vector3 = etk.get("pos", Vector3.ZERO)
+				var epr := project_world_to_screen(camera_ref, epos, vp_size, 36.0)
+				if not epr.is_behind:
+					var ep: Vector2 = epr.screen_pos
+					var ecol := Color(1.0, 0.30, 0.24, 0.94)
+					var esz := 9.0
+					draw_polyline(PackedVector2Array([ep + Vector2(0, -esz), ep + Vector2(esz, 0), ep + Vector2(0, esz), ep + Vector2(-esz, 0), ep + Vector2(0, -esz)]), ecol, 1.8, true)
+					draw_string(font, ep + Vector2(-60.0, -13.0), "ENEMY TANKER · %.1fKM" % (edist / 1000.0), HORIZONTAL_ALIGNMENT_CENTER, 120.0, 10, ecol)
+					var e_hp: float = float(etk.get("hp", 260.0))
+					var e_max: float = maxf(1.0, float(etk.get("max_hp", 260.0)))
+					var hbw_e: float = 40.0
+					draw_rect(Rect2(ep + Vector2(-hbw_e * 0.5, 12.0), Vector2(hbw_e, 3.5)), Color(0.05, 0.02, 0.02, 0.88))
+					draw_rect(Rect2(ep + Vector2(-hbw_e * 0.5, 12.0), Vector2(hbw_e * clampf(e_hp / e_max, 0.0, 1.0), 3.5)), ecol)
 		if t_conn:
 			var rw := 220.0
 			var rh := 26.0
