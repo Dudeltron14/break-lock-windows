@@ -178,7 +178,7 @@ const ARCHETYPE_CONFIGS := {
 		"missiles": {
 			"type": WeaponType.ROCKET_POD,
 			"name": "Hydra 70 Rocket Pod",
-			"cooldown": 4.0,
+			"cooldown": 0.22,
 			"salvo_count": 4,
 			"salvo_interval": 0.08,
 			"speed": 220.0,
@@ -203,7 +203,7 @@ const ARCHETYPE_CONFIGS := {
 		"secondary": {
 			"type": WeaponType.ROCKET_POD,
 			"name": "Hydra 70 Rocket Pod",
-			"cooldown": 4.0,
+			"cooldown": 0.22,
 			"salvo_count": 4,
 			"salvo_interval": 0.08,
 			"speed": 220.0,
@@ -1607,7 +1607,7 @@ func fire_secondary(shooter_id: int, origin: Vector3, forward: Vector3, shooter_
 				"lifetime": 0.0,
 				"max_lifetime": sec_cfg.lifetime,
 			})
-		cs.secondary_cooldown = 1.5 if realism_mode else sec_cfg.cooldown
+		cs.secondary_cooldown = sec_cfg.cooldown
 		return {"success": true, "type": WeaponType.ROCKET_POD, "proj_ids": proj_ids}
 		
 	elif sec_cfg.type == WeaponType.HEAVY_BOMB:

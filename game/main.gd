@@ -10481,7 +10481,17 @@ func _physics_process(delta: float) -> void:
         _combat_btn_prev["gear"] = toggle_gear
 
         var missile_trigger: bool = not is_wso_seat and (fire_sec or ((local_weapon_slot == 2 or bomber_view) and fire_primary))
-        if missile_trigger and not bool(_combat_btn_prev["sec"]):
+        var is_rocket_pod_jet: bool = visuals.has(local_id) and int(visuals[local_id].get("type", 0)) == 1
+        var sec_fire_now: bool = missile_trigger and not bool(_combat_btn_prev["sec"])
+        if is_rocket_pod_jet and missile_trigger:
+            var r_cd: float = float(_combat_btn_prev.get("rocket_cd", 0.0)) - delta
+            if sec_fire_now or r_cd <= 0.0:
+                sec_fire_now = true
+                r_cd = 0.22
+            _combat_btn_prev["rocket_cd"] = r_cd
+        else:
+            _combat_btn_prev["rocket_cd"] = 0.0
+        if sec_fire_now:
             if multiplayer.is_server():
                 _server_fire_secondary(local_id)
             elif local_id > 0:
