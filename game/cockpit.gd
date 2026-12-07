@@ -335,6 +335,8 @@ func _init(kind: int = 0) -> void:
 		(mi as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 func add_windshield_drops() -> void:
+	if get_node_or_null("WindshieldDrops") != null:
+		return
 	var glass := MeshInstance3D.new()
 	glass.name = "WindshieldDrops"
 	glass.mesh = Interior.build_canopy_glass_mesh(cockpit_kind)
@@ -344,6 +346,22 @@ func add_windshield_drops() -> void:
 	wet.render_priority = -1 # Keep translucent cockpit instruments above the drops.
 	glass.material_override = wet
 	add_child(glass)
+
+func set_rain_intensity(intensity: float) -> void:
+	var clamped: float = clampf(intensity, 0.0, 1.0)
+	var glass := get_node_or_null("WindshieldDrops") as MeshInstance3D
+	if clamped <= 0.01:
+		if glass != null:
+			glass.visible = false
+		return
+	if glass == null:
+		add_windshield_drops()
+		glass = get_node_or_null("WindshieldDrops") as MeshInstance3D
+	if glass != null:
+		glass.visible = true
+		var mat := glass.material_override as ShaderMaterial
+		if mat != null:
+			mat.set_shader_parameter("rain_intensity", clamped)
 
 func _build_trainer_cockpit(dark: Material, trim: Material, light: Material, accent: Material) -> void:
 	var shell := Interior.material(Color("393e42"))

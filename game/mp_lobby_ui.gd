@@ -13,6 +13,8 @@ signal bot_count_changed(count: int)
 signal bot_personality_changed(personality_idx: int)
 signal mode_changed(mode_idx: int)
 signal map_changed(map_id: String)
+signal weather_changed(weather_idx: int)
+signal time_of_day_changed(tod_idx: int)
 signal chat_submitted(text: String)
 signal start_match_requested
 signal leave_lobby_requested
@@ -31,6 +33,11 @@ var _bot_label: Label
 var _bot_spin: SpinBox
 var _bot_personality_select: OptionButton
 var _bot_personality_row: HBoxContainer
+var _weather_time_label: Label
+var _weather_select: OptionButton
+var _time_select: OptionButton
+const WEATHER_LABELS: Array[String] = ["DYNAMIC", "CLEAR", "OVERCAST", "RAINSTORM"]
+const TIME_LABELS: Array[String] = ["DYNAMIC", "DAY", "SUNSET", "NIGHT", "DAWN"]
 var _plane_select: OptionButton
 var _seat_select: OptionButton
 var _seat_pilot_ids: Array[int] = [0]
@@ -258,6 +265,45 @@ func _build_ui() -> void:
 			bot_personality_changed.emit(idx)
 	)
 	_bot_personality_row.add_child(_bot_personality_select)
+
+	var wx_row := HBoxContainer.new()
+	wx_row.name = "WeatherTimeRow"
+	wx_row.add_theme_constant_override("separation", 6)
+	lv.add_child(wx_row)
+	var wxl := Label.new()
+	wxl.text = "WEATHER / TIME:"
+	wxl.custom_minimum_size.x = 140
+	wxl.add_theme_font_size_override("font_size", 14)
+	wxl.add_theme_color_override("font_color", Color("9ab4c8"))
+	wx_row.add_child(wxl)
+	_weather_time_label = Label.new()
+	_weather_time_label.name = "LobbyWeatherTimeValue"
+	_weather_time_label.text = "DYNAMIC  ·  DYNAMIC"
+	_weather_time_label.add_theme_font_size_override("font_size", 14)
+	_weather_time_label.add_theme_color_override("font_color", Color("a8e4ff"))
+	wx_row.add_child(_weather_time_label)
+	_weather_select = OptionButton.new()
+	_weather_select.name = "LobbyWeatherSelect"
+	for wl in WEATHER_LABELS:
+		_weather_select.add_item(wl)
+	_weather_select.selected = 0
+	_weather_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_weather_select.item_selected.connect(func(idx: int):
+		if not _updating_ui and _is_host:
+			weather_changed.emit(idx)
+	)
+	wx_row.add_child(_weather_select)
+	_time_select = OptionButton.new()
+	_time_select.name = "LobbyTimeSelect"
+	for tl in TIME_LABELS:
+		_time_select.add_item(tl)
+	_time_select.selected = 0
+	_time_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_time_select.item_selected.connect(func(idx: int):
+		if not _updating_ui and _is_host:
+			time_of_day_changed.emit(idx)
+	)
+	wx_row.add_child(_time_select)
 
 	var sep := HSeparator.new()
 	lv.add_child(sep)
@@ -599,7 +645,9 @@ func update_lobby(
 	plane_short_names: Array,
 	status_text: String = "",
 	local_id: int = 1,
-	local_wso_of: int = 0
+	local_wso_of: int = 0,
+	weather_idx: int = 0,
+	tod_idx: int = 0
 ) -> void:
 	_is_host = is_host
 	_updating_ui = true
@@ -628,6 +676,17 @@ func update_lobby(
 		_bot_personality_row.visible = is_host
 	_bot_spin.value = bot_count
 	_bot_label.text = "%d AI BOT%s" % [bot_count, "" if bot_count == 1 else "S"]
+	var wx_i: int = clampi(weather_idx, 0, WEATHER_LABELS.size() - 1)
+	var td_i: int = clampi(tod_idx, 0, TIME_LABELS.size() - 1)
+	if _weather_select:
+		_weather_select.visible = is_host
+		_weather_select.selected = wx_i
+	if _time_select:
+		_time_select.visible = is_host
+		_time_select.selected = td_i
+	if _weather_time_label:
+		_weather_time_label.visible = not is_host
+		_weather_time_label.text = "%s  ·  %s" % [WEATHER_LABELS[wx_i], TIME_LABELS[td_i]]
 	if local_plane >= 0 and local_plane < _plane_select.item_count:
 		_plane_select.selected = local_plane
 	if _seat_select:

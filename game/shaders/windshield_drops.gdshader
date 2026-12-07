@@ -4,6 +4,7 @@ render_mode unshaded, cull_disabled, depth_draw_never, fog_disabled;
 
 uniform sampler2D scene_color : hint_screen_texture, repeat_disable, filter_linear;
 uniform float replay_time = -1.0;
+uniform float rain_intensity = 1.0;
 
 void fragment() {
     float clock = replay_time < 0.0 ? TIME : replay_time;
@@ -24,7 +25,7 @@ void fragment() {
     float wake = (1.0 - smoothstep(0.09, 0.32 + aa * 0.3, abs(lens.x)))
         * smoothstep(-0.40 * sweep - 0.025, -0.025, d.y) * (1.0 - smoothstep(-0.03, 0.014, d.y)) * sweep;
     float rim = smoothstep(0.40, 0.86, r) * clamp(-lens.y - lens.x * 0.35, 0.0, 1.0);
-    float opacity = (bead * 0.84 + wake * 0.33) * smoothstep(0.0, 0.035, life) * (1.0 - smoothstep(0.87, 1.0, life));
+    float opacity = (bead * 0.84 + wake * 0.33) * smoothstep(0.0, 0.035, life) * (1.0 - smoothstep(0.87, 1.0, life)) * clamp(rain_intensity, 0.0, 1.0);
     vec2 bend = dFdx(grid) * lens.x + dFdy(grid) * lens.y;
     if (opacity < 0.012) {
         discard;

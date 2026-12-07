@@ -632,9 +632,25 @@ const LOW_CLOUD_BANKS := {
         {"center": Vector3(-110.0, 395.0, 1020.0), "spread": Vector2(260.0, 300.0), "h_span": 38.0, "scale": 215.0, "count": 10},
     ],
 }
+const WEATHER_CYCLE_SECONDS := 300.0
+const WEATHER_PRESET_NAMES := ["DYNAMIC", "CLEAR", "OVERCAST", "RAINSTORM"]
+const TIME_OF_DAY_NAMES := ["DYNAMIC", "DAY", "SUNSET", "NIGHT", "DAWN"]
+const TIME_OF_DAY_CLOCKS := [0.0, 0.0, 450.0, 900.0, 1350.0]
 var coastal_look := "cinematic"
 var storm_weather := false
+var dynamic_weather_enabled := true
+var weather_preset: int = 0
+var time_of_day_preset: int = 0
+var weather_clock: float = 0.0
+var _fixed_weather_intensity: float = -1.0
+var weather_intensity: float = 0.0
+var rain_intensity: float = 0.0
+var _weather_was_raining := false
+var _lightning_cooldown: float = 16.0
+var _lightning_flash: float = 0.0
 var storm_rain: MeshInstance3D
+var map_weather_select: OptionButton
+var map_time_select: OptionButton
 var sky_material: ProceduralSkyMaterial
 var coastal_sky: ShaderMaterial
 var low_cloud_material: ShaderMaterial
@@ -1792,16 +1808,7 @@ func _ready() -> void:
             _host(port, false, _arg_value(args, "--bind=", "127.0.0.1"))
     else:
         if storm_weather and DisplayServer.get_name() != "headless":
-            storm_rain = MeshInstance3D.new()
-            storm_rain.name = "Rain"
-            storm_rain.mesh = QuadMesh.new()
-            storm_rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-            storm_rain.position.z = -5.0
-            var rain_material := ShaderMaterial.new()
-            rain_material.shader = preload("res://shaders/storm_rain.gdshader")
-            rain_material.render_priority = -2 # Outside the windshield and its wet-glass pass.
-            storm_rain.material_override = rain_material
-            camera.add_child(storm_rain)
+            _ensure_storm_rain()
         service_cutscene = ServiceCutscene.new()
         service_cutscene.name = "ServiceCutsceneDirector"
         add_child(service_cutscene)
@@ -1826,7 +1833,13 @@ func _arg_value(args: PackedStringArray, prefix: String, fallback: String) -> St
 func _make_world() -> void:
     var requested_look := _arg_value(OS.get_cmdline_user_args(), "--coastal-look=", "cinematic")
     coastal_look = requested_look if requested_look in ["legacy", "lite", "cinematic"] else "cinematic"
-    storm_weather = _arg_value(OS.get_cmdline_user_args(), "--weather=", "clear") == "storm"
+    var requested_weather := _arg_value(OS.get_cmdline_user_args(), "--weather=", "dynamic")
+    storm_weather = (requested_weather == "storm")
+    dynamic_weather_enabled = (requested_weather != "storm" and requested_weather != "clear")
+    weather_preset = 3 if storm_weather else (1 if requested_weather == "clear" else 0)
+    _fixed_weather_intensity = 1.0 if storm_weather else (0.0 if requested_weather == "clear" else -1.0)
+    weather_intensity = 1.0 if storm_weather else 0.0
+    rain_intensity = 1.0 if storm_weather else 0.0
     var env := WorldEnvironment.new()
     var world_env := Environment.new()
     world_env.background_mode = Environment.BG_SKY
@@ -3634,15 +3647,116 @@ func _coastal_enabled() -> bool:
 func _coastal_cinematic() -> bool:
     return _coastal_enabled() and coastal_look == "cinematic" and RenderingServer.get_current_rendering_method() == "forward_plus"
 
+func _ensure_storm_rain() -> void:
+    if storm_rain != null or camera == null or DisplayServer.get_name() == "headless":
+        return
+    storm_rain = MeshInstance3D.new()
+    storm_rain.name = "Rain"
+    storm_rain.mesh = QuadMesh.new()
+    storm_rain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    storm_rain.position.z = -5.0
+    var rain_material := ShaderMaterial.new()
+    rain_material.shader = preload("res://shaders/storm_rain.gdshader")
+    rain_material.render_priority = -2 # Outside the windshield and its wet-glass pass.
+    rain_material.set_shader_parameter("rain_intensity", rain_intensity)
+    storm_rain.material_override = rain_material
+    camera.add_child(storm_rain)
+
+func _compute_weather_intensity(seconds: float) -> float:
+    if storm_weather:
+        return 1.0
+    if _fixed_weather_intensity >= 0.0:
+        return clampf(_fixed_weather_intensity, 0.0, 1.0)
+    if not dynamic_weather_enabled:
+        return 0.0
+    var t: float = fposmod(seconds, WEATHER_CYCLE_SECONDS)
+    if t < 70.0:
+        return 0.0
+    elif t < 125.0:
+        return smoothstep(70.0, 125.0, t)
+    elif t < 205.0:
+        return clampf(0.86 + 0.14 * sin((t - 125.0) * 0.19), 0.0, 1.0)
+    elif t < 255.0:
+        return 1.0 - smoothstep(205.0, 255.0, t)
+    return 0.0
+
+func _apply_weather_and_time_presets(wx_idx: int, tod_idx: int) -> void:
+    weather_preset = clampi(wx_idx, 0, WEATHER_PRESET_NAMES.size() - 1)
+    time_of_day_preset = clampi(tod_idx, 0, TIME_OF_DAY_NAMES.size() - 1)
+    match weather_preset:
+        0: # DYNAMIC
+            dynamic_weather_enabled = true
+            storm_weather = false
+            _fixed_weather_intensity = -1.0
+        1: # CLEAR
+            dynamic_weather_enabled = false
+            storm_weather = false
+            _fixed_weather_intensity = 0.0
+        2: # OVERCAST
+            dynamic_weather_enabled = false
+            storm_weather = false
+            _fixed_weather_intensity = 0.48
+        3: # RAINSTORM
+            dynamic_weather_enabled = false
+            storm_weather = true
+            _fixed_weather_intensity = 1.0
+    if time_of_day_preset > 0:
+        sky_clock = float(TIME_OF_DAY_CLOCKS[time_of_day_preset])
+    if map_weather_select and map_weather_select.selected != weather_preset:
+        map_weather_select.selected = weather_preset
+    if map_time_select and map_time_select.selected != time_of_day_preset:
+        map_time_select.selected = time_of_day_preset
+    _weather_was_raining = false
+    if sky_material != null and sky_environment != null and sun_light != null:
+        _set_sky_time(sky_clock)
+
+func _apply_dynamic_weather_visuals() -> void:
+    var wx: float = 1.0 if storm_weather else clampf(weather_intensity, 0.0, 1.0)
+    rain_intensity = 1.0 if storm_weather else smoothstep(0.35, 0.78, wx)
+    var editor_hidden: bool = (editor == null or not editor.visible)
+    if rain_intensity > 0.01:
+        _ensure_storm_rain()
+        if storm_rain != null:
+            storm_rain.visible = editor_hidden
+            var rmat := storm_rain.material_override as ShaderMaterial
+            if rmat != null:
+                rmat.set_shader_parameter("rain_intensity", rain_intensity)
+    elif storm_rain != null:
+        storm_rain.visible = false
+    if visuals.has(local_id):
+        var ck = visuals[local_id].get("cockpit")
+        if ck != null and is_instance_valid(ck) and ck.has_method("set_rain_intensity"):
+            ck.set_rain_intensity(rain_intensity)
+    # Smoothly blend fog density & depth between clear coastal profile and storm haze
+    if sky_environment != null:
+        var enhanced := _coastal_enabled()
+        var profile: Dictionary = COASTAL_PROFILES.get(active_map_id, {})
+        var base_begin: float = float(profile.get("begin", 1400.0))
+        var base_end: float = float(profile.get("end", 8500.0))
+        var base_density: float = float(profile.get("density", 0.0)) if enhanced else 1.0
+        sky_environment.fog_depth_begin = lerpf(base_begin, 450.0, wx)
+        sky_environment.fog_depth_end = lerpf(base_end, base_end * 0.62, wx)
+        sky_environment.fog_density = lerpf(base_density, 0.64, wx)
+        sky_environment.fog_enabled = (enhanced or wx > 0.05) and editor_hidden
+    # Subtle weather-front HUD toasts during active matches
+    if dynamic_weather_enabled and session_phase == SessionPhase.IN_MATCH and not is_dedicated:
+        if not _weather_was_raining and rain_intensity >= 0.25:
+            _weather_was_raining = true
+            _send_hud_toast(local_id, "WEATHER FRONT APPROACHING — RAIN SQUALL")
+        elif _weather_was_raining and rain_intensity <= 0.04:
+            _weather_was_raining = false
+            _send_hud_toast(local_id, "WEATHER CLEARING — VISIBILITY IMPROVING")
+
 func _update_coastal_haze() -> void:
-    var enabled := (_coastal_enabled() or storm_weather) and (editor == null or not editor.visible)
+    var wx: float = 1.0 if storm_weather else clampf(weather_intensity, 0.0, 1.0)
+    var enabled := (_coastal_enabled() or wx > 0.05) and (editor == null or not editor.visible)
     if sky_environment.fog_enabled != enabled:
         sky_environment.fog_enabled = enabled
     var low_clouds := get_node_or_null("LowClouds") as Node3D
     if low_clouds != null:
         low_clouds.visible = enabled
     if storm_rain != null:
-        storm_rain.visible = enabled
+        storm_rain.visible = enabled and rain_intensity > 0.01
 
 func _rebuild_low_clouds() -> void:
     var existing := get_node_or_null("LowClouds")
@@ -3873,6 +3987,10 @@ func _make_stars(seconds: float) -> Image:
 
 func _set_sky_time(seconds: float) -> void:
     sky_clock = fposmod(seconds, SKY_CYCLE_SECONDS)
+    if time_of_day_preset == 0:
+        weather_clock = fposmod(sky_clock, WEATHER_CYCLE_SECONDS)
+    weather_intensity = _compute_weather_intensity(weather_clock)
+    var wx: float = 1.0 if storm_weather else weather_intensity
     var segment := sky_clock / (SKY_CYCLE_SECONDS / 4.0)
     var index := int(segment)
     var blend := smoothstep(0.25, 0.75, segment - float(index))
@@ -3883,7 +4001,7 @@ func _set_sky_time(seconds: float) -> void:
     sky_material.sky_cover_modulate = Color(star_vis, star_vis, star_vis)
     var cloud_colors := [Color("f2f1e9"), Color("e8a498"), Color("35415a"), Color("efb9a5")]
     var cloud_tint: Color = cloud_colors[index].lerp(cloud_colors[(index + 1) % 4], blend)
-    cloud_material.set_shader_parameter("tint", cloud_tint.lerp(Color("505e70"), 0.72) if storm_weather else cloud_tint)
+    cloud_material.set_shader_parameter("tint", cloud_tint.lerp(Color("505e70"), 0.72 * wx))
     if star_energy > 0.0:
         if _star_cover_tex == null:
             _star_cover_tex = ImageTexture.create_from_image(_make_stars(0.0))
@@ -3894,33 +4012,32 @@ func _set_sky_time(seconds: float) -> void:
     if _coastal_enabled():
         var profile: Dictionary = COASTAL_PROFILES[active_map_id]
         sky_environment.fog_light_color = sky_environment.fog_light_color.lerp(Color(profile["haze"]), (1.0 - star_energy) * 0.24)
-    if storm_weather:
-        sky_material.sky_top_color = sky_material.sky_top_color.lerp(Color("465568"), (1.0 - star_energy) * 0.86)
-        sky_environment.fog_light_color = sky_environment.fog_light_color.lerp(Color("788899"), (1.0 - star_energy) * 0.78)
+    if wx > 0.001:
+        sky_material.sky_top_color = sky_material.sky_top_color.lerp(Color("465568"), (1.0 - star_energy) * 0.86 * wx)
+        sky_environment.fog_light_color = sky_environment.fog_light_color.lerp(Color("788899"), (1.0 - star_energy) * 0.78 * wx)
     get_node("EdgeFog").get_child(0).material_override.set_shader_parameter("tint", sky_environment.fog_light_color)
     # The sky below the finite ocean must continue the haze, not expose a black strip.
     sky_material.sky_horizon_color = Color(current.horizon).lerp(Color(next.horizon), blend) if _coastal_enabled() else sky_environment.fog_light_color
     sky_material.ground_horizon_color = sky_environment.fog_light_color
     sky_material.ground_bottom_color = sky_environment.fog_light_color
-    sky_environment.ambient_light_energy = lerpf(current.ambient, next.ambient, blend)
+    sky_environment.ambient_light_energy = lerpf(current.ambient, next.ambient, blend) + _lightning_flash * 0.95
     # Crisp sky-blue alpine ambient fill (eliminates muddy dark shadows)
     sky_environment.ambient_light_color = Color("b6d4f0").lerp(Color("6880a8"), star_energy)
     sky_environment.ambient_light_sky_contribution = 1.0 - 0.55 * star_energy
     sun_light.light_color = Color(current.sun_color).lerp(Color(next.sun_color), blend)
-    sun_light.light_energy = lerpf(current.sun, next.sun, blend)
-    if storm_weather:
-        sun_light.light_energy *= 0.33
+    sun_light.light_energy = lerpf(current.sun, next.sun, blend) * lerpf(1.0, 0.33, wx)
     # -390° is the same azimuth as day -30°; no jump at the loop seam.
     var next_yaw: float = -390.0 if index == 3 else next.yaw
     # Color stops may pause; the shadow-casting sun must keep moving throughout.
     var orbit_blend := segment - float(index)
     sun_light.rotation_degrees = Vector3(lerpf(current.pitch, next.pitch, orbit_blend), lerpf(current.yaw, next_yaw, orbit_blend), 0)
     # Update shared coastal sky and low cloud banks using the sun's +Z (toward the light).
-    if (_coastal_enabled() or storm_weather) and coastal_sky != null:
+    if (_coastal_enabled() or wx > 0.01) and coastal_sky != null:
         var profile: Dictionary = COASTAL_PROFILES.get(active_map_id, {})
         var toward := sun_light.global_basis.z.normalized()
         var warm := (1.0 - smoothstep(0.13, 0.42, absf(toward.y))) * float(profile.get("warmth", 1.0))
         coastal_sky.set_shader_parameter("storm", storm_weather)
+        coastal_sky.set_shader_parameter("storm_blend", wx)
         coastal_sky.set_shader_parameter("zenith", sky_material.sky_top_color)
         coastal_sky.set_shader_parameter("haze_tint", sky_environment.fog_light_color)
         coastal_sky.set_shader_parameter("sun_dir", toward)
@@ -3929,18 +4046,17 @@ func _set_sky_time(seconds: float) -> void:
         coastal_sky.set_shader_parameter("twilight", warm)
         coastal_sky.set_shader_parameter("cloud_fill", lerpf(1.0, 0.10, star_energy))
         coastal_sky.set_shader_parameter("star_map", sky_material.sky_cover)
-        coastal_sky.set_shader_parameter("star_gain", 0.0 if storm_weather else star_energy)
+        coastal_sky.set_shader_parameter("star_gain", star_energy * (1.0 - wx))
     if _coastal_enabled() and low_cloud_material != null:
-        var lit_day := Color("fffaf0").lerp(sun_light.light_color, 0.35)
+        var lit_day := Color("fffaf0").lerp(sun_light.light_color, 0.35).lerp(Color("667487"), wx)
         var lit_night := Color("2b3852")
         var shade_day := Color("7d8ca8").lerp(sky_environment.fog_light_color, 0.35)
         var shade_night := Color("162036")
-        if storm_weather:
-            lit_day = Color("667487")
         low_cloud_material.set_shader_parameter("lit_tint", lit_day.lerp(lit_night, star_energy))
         low_cloud_material.set_shader_parameter("shade_tint", shade_day.lerp(shade_night, star_energy))
         low_cloud_material.set_shader_parameter("haze_tint", sky_environment.fog_light_color)
-        low_cloud_material.set_shader_parameter("cloud_opacity", lerpf(0.55 if storm_weather else 0.42, 0.24, star_energy))
+        low_cloud_material.set_shader_parameter("cloud_opacity", lerpf(lerpf(0.42, 0.55, wx), 0.24, star_energy))
+    _apply_dynamic_weather_visuals()
 
 func _valid_course(points: Array, minimum := 2, map_id: String = "") -> bool:
     var id := active_map_id if map_id.is_empty() else map_id
@@ -4777,6 +4893,34 @@ func _make_ui() -> void:
     del_course_btn.pressed.connect(_delete_selected_saved_course)
     map.add_child(del_course_btn)
     map_select.item_selected.connect(func(_idx: int): _sync_delete_saved_course_btn())
+    var env_row := HBoxContainer.new()
+    env_row.name = "WeatherTimeRow"
+    env_row.add_theme_constant_override("separation", 8)
+    map.add_child(env_row)
+    _flow_label(env_row, "WEATHER", 13)
+    map_weather_select = OptionButton.new()
+    map_weather_select.name = "MapWeatherSelect"
+    map_weather_select.custom_minimum_size.y = 34
+    map_weather_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    for wl in WEATHER_PRESET_NAMES:
+        map_weather_select.add_item(wl)
+    map_weather_select.selected = weather_preset
+    map_weather_select.item_selected.connect(func(idx: int):
+        _apply_weather_and_time_presets(idx, time_of_day_preset)
+    )
+    env_row.add_child(map_weather_select)
+    _flow_label(env_row, "TIME", 13)
+    map_time_select = OptionButton.new()
+    map_time_select.name = "MapTimeSelect"
+    map_time_select.custom_minimum_size.y = 34
+    map_time_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    for tl in TIME_OF_DAY_NAMES:
+        map_time_select.add_item(tl)
+    map_time_select.selected = time_of_day_preset
+    map_time_select.item_selected.connect(func(idx: int):
+        _apply_weather_and_time_presets(weather_preset, idx)
+    )
+    env_row.add_child(map_time_select)
     var host_mode_row := HBoxContainer.new()
     host_mode_row.name = "HostModeRow"
     host_mode_row.hide()
@@ -5068,6 +5212,8 @@ func _make_ui() -> void:
     )
     mp_lobby_ui.mode_changed.connect(_on_lobby_mode_changed)
     mp_lobby_ui.map_changed.connect(_on_lobby_map_changed)
+    mp_lobby_ui.weather_changed.connect(_on_lobby_weather_changed)
+    mp_lobby_ui.time_of_day_changed.connect(_on_lobby_time_of_day_changed)
     mp_lobby_ui.chat_submitted.connect(_on_lobby_chat_submitted)
     mp_lobby_ui.start_match_requested.connect(_host_start_lobby_match)
     mp_lobby_ui.leave_lobby_requested.connect(_leave_flight)
@@ -5679,10 +5825,24 @@ func _process(delta: float) -> void:
     _prefetch_cities(delta)
     _update_edge_fog()
     var busy := map_loading or not city_requests.is_empty()
-    sky_clock = fposmod(sky_clock + delta, SKY_CYCLE_SECONDS)
+    if time_of_day_preset == 0:
+        sky_clock = fposmod(sky_clock + delta, SKY_CYCLE_SECONDS)
+        weather_clock = fposmod(sky_clock, WEATHER_CYCLE_SECONDS)
+    else:
+        weather_clock = fposmod(weather_clock + delta, WEATHER_CYCLE_SECONDS)
     sky_update_clock += delta
-    if sky_update_clock >= 1.0 and not busy:
-        sky_update_clock = fposmod(sky_update_clock, 1.0)
+    # Subtle distant lightning flash during active heavy rain squalls
+    if not is_dedicated and not busy and weather_intensity > 0.78:
+        _lightning_cooldown -= delta
+        if _lightning_cooldown <= 0.0:
+            _lightning_cooldown = randf_range(14.0, 24.0)
+            _lightning_flash = 1.0
+    if _lightning_flash > 0.001:
+        _lightning_flash = maxf(0.0, _lightning_flash - delta * 6.8)
+        if sky_environment != null:
+            sky_environment.ambient_light_energy = 0.86 + _lightning_flash * 0.95
+    if sky_update_clock >= 0.5 and not busy:
+        sky_update_clock = fposmod(sky_update_clock, 0.5)
         _set_sky_time(sky_clock) # Rebuilding the procedural sky every frame is unnecessary.
     if intro_plane and menu.visible:
         intro_clock += minf(delta, 1.0 / 30.0) if busy else delta
@@ -6922,7 +7082,9 @@ func _refresh_local_lobby_ui(status_text: String = "") -> void:
         _plane_short_names(),
         status_text,
         local_id,
-        int(lobby_peers.get(local_id, {}).get("wso_of", 0))
+        int(lobby_peers.get(local_id, {}).get("wso_of", 0)),
+        weather_preset,
+        time_of_day_preset
     )
 
 func _broadcast_lobby_state() -> void:
@@ -6934,7 +7096,7 @@ func _broadcast_lobby_state() -> void:
         _refresh_local_lobby_ui()
     if _is_net_peer():
         for pid in _get_open_net_peers():
-            rpc_sync_lobby.rpc_id(pid, active_map_id, active_game_mode, bot_count, plist, share)
+            rpc_sync_lobby.rpc_id(pid, active_map_id, active_game_mode, bot_count, plist, share, weather_preset, time_of_day_preset)
 
 func _host_dedicated_room(port: int, room_code: String, bind_ip: String = "127.0.0.1") -> void:
     if port < 1 or port > 65535:
@@ -7285,6 +7447,40 @@ func rpc_lobby_host_set_map(map_id: String) -> void:
         return
     _on_lobby_map_changed(map_id)
 
+func _on_lobby_weather_changed(wx_idx: int) -> void:
+    var clamped: int = clampi(wx_idx, 0, WEATHER_PRESET_NAMES.size() - 1)
+    if multiplayer.is_server():
+        _apply_weather_and_time_presets(clamped, time_of_day_preset)
+        _broadcast_lobby_state()
+        _broadcast_lobby_chat("", "Host set weather: %s" % WEATHER_PRESET_NAMES[clamped], true)
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_host_set_weather.rpc_id(1, clamped)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_set_weather(wx_idx: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _on_lobby_weather_changed(wx_idx)
+
+func _on_lobby_time_of_day_changed(tod_idx: int) -> void:
+    var clamped: int = clampi(tod_idx, 0, TIME_OF_DAY_NAMES.size() - 1)
+    if multiplayer.is_server():
+        _apply_weather_and_time_presets(weather_preset, clamped)
+        _broadcast_lobby_state()
+        _broadcast_lobby_chat("", "Host set time of day: %s" % TIME_OF_DAY_NAMES[clamped], true)
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_host_set_time_of_day.rpc_id(1, clamped)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_host_set_time_of_day(tod_idx: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _on_lobby_time_of_day_changed(tod_idx)
+
 @rpc("any_peer", "call_remote", "reliable")
 func rpc_lobby_host_start() -> void:
     if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
@@ -7475,7 +7671,7 @@ func _host_start_lobby_match() -> void:
         var live_peers := multiplayer.get_peers()
         for pid in pending_planes.keys():
             if pid in live_peers:
-                rpc_begin_match_load.rpc_id(pid, active_map_id, active_game_mode, gates, sky_clock, false)
+                rpc_begin_match_load.rpc_id(pid, active_map_id, active_game_mode, gates, sky_clock, false, weather_preset, time_of_day_preset)
     _check_all_lobby_loaded()
 
 func _check_all_lobby_loaded() -> void:
@@ -7815,15 +8011,15 @@ func lobby_hello(plane_choice: int, player_name: String = "") -> void:
     if session_phase == SessionPhase.IN_MATCH:
         # Join-in-progress: load map immediately and spawn into active match
         pending_planes[id] = choice
-        rpc_begin_match_load.rpc_id(id, active_map_id, active_game_mode, gates, sky_clock, true)
+        rpc_begin_match_load.rpc_id(id, active_map_id, active_game_mode, gates, sky_clock, true, weather_preset, time_of_day_preset)
     elif session_phase == SessionPhase.LOADING:
         pending_planes[id] = choice
-        rpc_begin_match_load.rpc_id(id, active_map_id, active_game_mode, gates, sky_clock, false)
+        rpc_begin_match_load.rpc_id(id, active_map_id, active_game_mode, gates, sky_clock, false, weather_preset, time_of_day_preset)
         var rem := maxf(0.0, CLIENT_LOAD_TIMEOUT - loading_elapsed)
         rpc_sync_loading_status.rpc(_lobby_peers_array(), rem)
     elif session_phase == SessionPhase.POST_MATCH:
         if _is_net_peer():
-            rpc_sync_lobby.rpc_id(id, active_map_id, active_game_mode, bot_count, _lobby_peers_array(), _host_bind_display)
+            rpc_sync_lobby.rpc_id(id, active_map_id, active_game_mode, bot_count, _lobby_peers_array(), _host_bind_display, weather_preset, time_of_day_preset)
     else:
         _broadcast_lobby_state()
         _broadcast_lobby_chat("", "%s joined the lobby." % clean_name, true)
@@ -7838,12 +8034,13 @@ func rpc_lobby_select_plane(plane_choice: int) -> void:
         _broadcast_lobby_state()
 
 @rpc("authority", "call_remote", "reliable")
-func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array, share_info: String) -> void:
+func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array, share_info: String, wx_preset: int = 0, tod_preset: int = 0) -> void:
     if multiplayer.get_remote_sender_id() != 1:
         return
     active_map_id = map_id
     active_game_mode = clampi(mode_idx, 0, GAME_MODE_NAMES.size() - 1)
     bot_count = bots
+    _apply_weather_and_time_presets(wx_preset, tod_preset)
     lobby_peers.clear()
     for p in peers_list:
         var pid_i: int = int(p.get("id", 0))
@@ -7877,18 +8074,21 @@ func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array,
             _plane_short_names(),
             "",
             local_id,
-            int(lobby_peers.get(local_id, {}).get("wso_of", 0))
+            int(lobby_peers.get(local_id, {}).get("wso_of", 0)),
+            weather_preset,
+            time_of_day_preset
         )
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     previous_mouse_mode = Input.MOUSE_MODE_VISIBLE
     _preload_lobby_map_async(active_map_id)
 
 @rpc("authority", "call_remote", "reliable")
-func rpc_begin_match_load(map_id: String, mode_idx: int, course_pts: Array, server_sky_clock: float, join_in_progress: bool) -> void:
+func rpc_begin_match_load(map_id: String, mode_idx: int, course_pts: Array, server_sky_clock: float, join_in_progress: bool, wx_preset: int = 0, tod_preset: int = 0) -> void:
     if multiplayer.get_remote_sender_id() != 1:
         return
     active_map_id = map_id
     active_game_mode = clampi(mode_idx, 0, GAME_MODE_NAMES.size() - 1)
+    _apply_weather_and_time_presets(wx_preset, tod_preset)
     session_phase = SessionPhase.LOADING
     menu.hide()
     if post_match_screen:

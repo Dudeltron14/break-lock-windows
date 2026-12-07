@@ -10,6 +10,7 @@ uniform float twilight = 0.0;
 uniform float cloud_fill = 1.0;
 uniform float star_gain = 0.0;
 uniform bool storm = false;
+uniform float storm_blend = 0.0;
 uniform sampler2D star_map : source_color, filter_linear, repeat_disable;
 
 float cirrus_fbm(vec2 uv) {
@@ -62,13 +63,19 @@ vec3 clear_sky(vec3 d, float above, bool cubemap_pass, vec2 sky_uv) {
 void sky() {
     vec3 d = EYEDIR;
     float above = max(d.y, 0.0);
-    if (storm) {
+    float s_mix = storm ? 1.0 : clamp(storm_blend, 0.0, 1.0);
+    if (s_mix <= 0.001) {
+        COLOR = clear_sky(d, above, AT_CUBEMAP_PASS, SKY_COORDS);
+    } else {
         // Reuse the cirrus noise for a much lower, thicker cloud ceiling.
         vec2 p = d.xz / (above + 0.16) * 2.3 + TIME * vec2(0.018, -0.007);
         float ceiling = cirrus_fbm(p + vec2(valueNoise(p * 0.55), valueNoise(p * 0.55 + 7.0)));
         vec3 cover = mix(zenith.rgb * 0.50, mix(zenith.rgb, haze_tint.rgb, 0.70), smoothstep(0.23, 0.78, ceiling));
-        COLOR = mix(haze_tint.rgb, cover, smoothstep(0.0, 0.23, above));
-    } else {
-        COLOR = clear_sky(d, above, AT_CUBEMAP_PASS, SKY_COORDS);
+        vec3 storm_col = mix(haze_tint.rgb, cover, smoothstep(0.0, 0.23, above));
+        if (s_mix >= 0.999) {
+            COLOR = storm_col;
+        } else {
+            COLOR = mix(clear_sky(d, above, AT_CUBEMAP_PASS, SKY_COORDS), storm_col, s_mix);
+        }
     }
 }
