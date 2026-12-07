@@ -7171,8 +7171,24 @@ func _on_post_match_return_to_lobby() -> void:
         if _is_net_peer():
             rpc_return_to_lobby.rpc()
         _enter_lobby_from_match()
-    elif not is_multiplayer_session:
+    elif is_multiplayer_session and _is_net_peer():
+        if bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+            rpc_request_return_to_lobby.rpc_id(1)
+        else:
+            # Non-host returning early from post-match debrief enters lobby UI cleanly while staying connected
+            _enter_lobby_from_match()
+    else:
         _enter_lobby_from_match()
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_request_return_to_lobby() -> void:
+    if not multiplayer.is_server():
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    if _is_net_peer():
+        rpc_return_to_lobby.rpc()
+    _enter_lobby_from_match()
 
 func _on_post_match_play_again() -> void:
     if post_match_screen:
@@ -7431,13 +7447,14 @@ func _handle_local_match_ended(win_id: int, entries: Array, win_team: int) -> vo
         progression.record_last_match(summary)
 
     if post_match_screen:
+        var is_post_match_host: bool = (multiplayer.is_server() and local_id == 1) or bool(lobby_peers.get(local_id, {}).get("is_host", false))
         post_match_screen.show_summary(
             progression,
             summary,
             _match_pre_stats,
             _match_pre_unlocked,
             is_multiplayer_session,
-            multiplayer.is_server() and local_id == 1
+            is_post_match_host
         )
 
 func _host(port: int, flying: bool, bind_ip: String = "*") -> void:
