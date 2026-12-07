@@ -778,7 +778,7 @@ static func _build_archipelago() -> Node3D:
 				var falloff: float = pow(maxf(0.0, 1.0 - d * 0.78), 1.75)
 				var ih: float = -18.0 + falloff * (float(isl[3]) + n * 120.0)
 				if bool(isl[4]) and d < 0.34:
-					ih -= (0.34 - d) * 420.0
+					ih -= pow((0.34 - d) / 0.34, 1.35) * 235.0
 				rh = maxf(rh, ih)
 		return rh
 	var summit_pads: Array = [
@@ -874,6 +874,66 @@ static func _build_archipelago() -> Node3D:
 		var dy: float = _sample_target_y(heights, grid, world_w, world_h, dx_pos, dz_pos, 12.0)
 		MapAssets.build_large_satellite_dish(root, Vector3(dx_pos, dy + 0.5, dz_pos), float(ds.rot), float(ds.rad), float(ds.elev), bool(ds.bunker))
 		arch_keepouts.append(Vector3(dx_pos, dz_pos, 56.0 if bool(ds.bunker) else 44.0))
+
+	# Flavor Asset #1: Active Caldera Magma Vent & Volcanic Steam/Ash Plume inside Central Crater
+	var crater_y: float = _sample_target_y(heights, grid, world_w, world_h, 0.0, -250.0, 24.0)
+	MapAssets.build_caldera_magma_vent(root, Vector3(0.0, crater_y - 1.5, -250.0), 128.0)
+	arch_keepouts.append(Vector3(0.0, -250.0, 165.0))
+
+	# Flavor Asset #2: Fly-Through Volcanic Basalt Sea Arch ("Needle Arch") in wide-open SW coastal strait (well clear of carriers)
+	var arch_pos: Vector3 = _find_open_water_pos(heights, grid, world_w, world_h, -1040.0, 1280.0, 0.0, 125.0, 3.0)
+	MapAssets.build_basalt_sea_arch(root, arch_pos, 0.42, 116.0, 82.0)
+
+	# Flavor Asset #3: Cascading Tropical Cliffside Waterfall & Turquoise Plunge Pool (East seaward volcanic cliff into open cove water!)
+	var wf_dir := Vector2(0.95, -0.32).normalized()
+	var wf_bot_xz := Vector2(0.0, -250.0) + wf_dir * 1360.0
+	for step_d in range(740, 1620, 12):
+		var cand := Vector2(0.0, -250.0) + wf_dir * float(step_d)
+		var ch: float = _sample_target_y(heights, grid, world_w, world_h, cand.x, cand.y, 4.0)
+		if ch <= -1.5:
+			wf_bot_xz = cand + wf_dir * 14.0
+			break
+	var wf_top_xz := wf_bot_xz - wf_dir * 95.0
+	var wf_top_y: float = maxf(64.0, _sample_target_y(heights, grid, world_w, world_h, wf_top_xz.x, wf_top_xz.y, 8.0) + 16.0)
+	MapAssets.build_tropical_waterfall(
+		root,
+		Vector3(wf_top_xz.x, wf_top_y, wf_top_xz.y),
+		Vector3(wf_bot_xz.x, 0.0, wf_bot_xz.y),
+		42.0
+	)
+	arch_keepouts.append(Vector3(wf_top_xz.x, wf_top_xz.y, 88.0))
+	arch_keepouts.append(Vector3(wf_bot_xz.x, wf_bot_xz.y, 88.0))
+
+	# Flavor Asset #4: Half-Submerged WWII Battleship Wreck on a coral lagoon reef off South Atoll
+	var wreck_pos: Vector3 = _find_open_water_pos(heights, grid, world_w, world_h, 580.0, 1280.0, 0.0, 105.0, 2.5)
+	MapAssets.build_battleship_wreck(root, wreck_pos, -0.65)
+
+	# Flavor Asset #5: Headland Striped Lighthouse with Rotating Volumetric Beacon on South Atoll western bluff
+	var lh_dir := Vector2(-0.88, -0.47).normalized()
+	var lh_xz := Vector2(120.0, 1720.0) + lh_dir * 380.0
+	for step_d in range(220, 560, 12):
+		var cand := Vector2(120.0, 1720.0) + lh_dir * float(step_d)
+		var ch: float = _sample_target_y(heights, grid, world_w, world_h, cand.x, cand.y, 4.0)
+		if ch <= 18.0:
+			lh_xz = cand
+			break
+	var lh_y: float = maxf(10.0, _sample_target_y(heights, grid, world_w, world_h, lh_xz.x, lh_xz.y, 8.0))
+	MapAssets.build_coastal_lighthouse(root, Vector3(lh_xz.x, lh_y, lh_xz.y), 0.55)
+	arch_keepouts.append(Vector3(lh_xz.x, lh_xz.y, 58.0))
+
+	# Flavor Asset #6: Sheltered Bay Harbor Pier, Cranes & Overwater Logistics Docks (SE Island SW sheltered cove into open water!)
+	var hb_dir := Vector2(-0.84, 0.54).normalized()
+	var hb_xz := Vector2(1550.0, 820.0) + hb_dir * 720.0
+	for step_d in range(380, 1180, 12):
+		var cand := Vector2(1550.0, 820.0) + hb_dir * float(step_d)
+		var ch: float = _sample_target_y(heights, grid, world_w, world_h, cand.x, cand.y, 4.0)
+		var ch_out: float = _sample_target_y(heights, grid, world_w, world_h, cand.x + hb_dir.x * 95.0, cand.y + hb_dir.y * 95.0, 4.0)
+		if ch <= -1.2 and ch_out <= -2.5:
+			hb_xz = cand - hb_dir * 10.0
+			break
+	var hb_rot := atan2(hb_dir.x, hb_dir.y)
+	MapAssets.build_harbor_pier_complex(root, Vector3(hb_xz.x, 0.0, hb_xz.y), hb_rot)
+	arch_keepouts.append(Vector3(hb_xz.x, hb_xz.y, 110.0))
 
 	# SE Island Airbase (Team 1 Runway, facing North -Z)
 	var se_y: float = _sample_runway_max_height(heights, grid, world_w, world_h, 1550.0, 820.0, 44.0, 620.0, 45.5)

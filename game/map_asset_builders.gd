@@ -10,6 +10,7 @@ extends RefCounted
 # ==============================================================================
 
 const WATERFALL_SHADER = preload("res://shaders/waterfall.gdshader")
+const SMOKE_PUFF_SHADER = preload("res://shaders/smoke_puff.gdshader")
 const TOWER_SHADER = preload("res://shaders/tower_glass.gdshader")
 const FA18_SCENE_PATH := "res://planes/fa18f.glb"
 
@@ -1643,4 +1644,907 @@ static func build_large_satellite_dish(
 	_add_box_col(root, focal_pt, Vector3(5.5 * scale_k, 5.5 * scale_k, 6.5 * scale_k))
 	if include_bunker:
 		_add_box_col(root, Vector3(bx, -3.5, bz), Vector3(17.5, 23.0, 13.5))
+	return root
+
+# ==============================================================================
+# ORGANIC NATURAL SCULPTING & INLINE SHADER HELPERS (VOLCANIC / COASTAL ASSETS)
+# ==============================================================================
+static func _add_craggy_rock(
+	st: SurfaceTool,
+	base_pos: Vector3,
+	rad_x: float,
+	rad_z: float,
+	height: float,
+	seed_val: float,
+	side_col: Color,
+	top_col: Color,
+	segs: int = 8
+) -> void:
+	var rings := 4
+	var prev_ring: Array = []
+	for ri in range(rings + 1):
+		var t := float(ri) / float(rings)
+		var y := base_pos.y + t * height
+		# Broad anchored base tapering organically to a jagged peak (never a flat box!)
+		var taper := lerpf(1.18, 0.14, pow(t, 1.15))
+		var cur_ring: Array = []
+		for si in range(segs):
+			var a := float(si) * TAU / float(segs)
+			var n := 1.0 + 0.24 * sin(a * 3.0 + seed_val + t * 2.4) + 0.14 * cos(a * 5.0 - seed_val * 1.7 + t * 3.1)
+			var y_jit := (0.08 * height * sin(a * 2.0 + seed_val * 2.3)) if (ri > 0 and ri < rings) else 0.0
+			cur_ring.append(Vector3(
+				base_pos.x + cos(a) * rad_x * taper * n,
+				y + y_jit,
+				base_pos.z + sin(a) * rad_z * taper * n
+			))
+		if ri > 0:
+			for si in range(segs):
+				var sn := (si + 1) % segs
+				var c := top_col if (ri == rings and (si % 2 == 0)) else (side_col.darkened(0.08 * float((si + ri) % 3)))
+				_add_quad(st, prev_ring[si], prev_ring[sn], cur_ring[sn], cur_ring[si], c)
+		prev_ring = cur_ring
+	# Uneven jagged peak vertex capping the top ring
+	var apex := Vector3(
+		base_pos.x + sin(seed_val * 3.1) * rad_x * 0.12,
+		base_pos.y + height * 1.09,
+		base_pos.z + cos(seed_val * 2.7) * rad_z * 0.12
+	)
+	for si in range(segs):
+		var sn := (si + 1) % segs
+		_add_tri(st, prev_ring[si], prev_ring[sn], apex, top_col)
+
+static func _make_soft_foam_mat(tint: Color, max_alpha: float = 0.72) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never, cull_disabled;
+uniform vec4 foam_color : source_color = vec4(0.84, 0.96, 0.98, 0.72);
+float h21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+float n2(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void fragment() {
+	vec2 d = UV - vec2(0.5);
+	float r = length(d) * 2.0;
+	float ang = atan(d.y, d.x);
+	float wave = n2(vec2(ang * 3.5, r * 4.5 - TIME * 0.55)) * 0.65 + n2(UV * 11.0 + vec2(TIME * 0.18, -TIME * 0.14)) * 0.35;
+	float edge = 1.0 - smoothstep(0.45, 0.98, r + (wave - 0.5) * 0.24);
+	float core_foam = smoothstep(0.28, 0.82, wave + (1.0 - r) * 0.35);
+	float a = clamp(edge * (0.45 + 0.55 * core_foam) * foam_color.a, 0.0, 0.88);
+	if (a < 0.015) discard;
+	ALBEDO = mix(foam_color.rgb * 0.82, vec3(0.96, 0.99, 1.0), core_foam);
+	ALPHA = a;
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("foam_color", Color(tint.r, tint.g, tint.b, max_alpha))
+	return m
+
+static func _make_magma_shader_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled;
+float h21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 41.3);
+	return fract(p.x * p.y);
+}
+float n2(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(h21(i), h21(i + vec2(1.0, 0.0)), f.x), mix(h21(i + vec2(0.0, 1.0)), h21(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+float fbm(vec2 p) {
+	return n2(p) * 0.54 + n2(p * 2.1 + vec2(1.7, 3.1)) * 0.30 + n2(p * 4.4 - vec2(2.3, 1.1)) * 0.16;
+}
+void fragment() {
+	vec2 d = UV - vec2(0.5);
+	float r = length(d) * 2.0;
+	vec2 p = UV * 5.2 + vec2(TIME * 0.04, -TIME * 0.03);
+	float f1 = fbm(p);
+	float f2 = fbm(p * 1.9 + vec2(f1 * 1.4, -f1 * 1.1));
+	// Molten veins glow brightest along FBM ridges & near core; cooled obsidian plates float on top
+	float crack = 1.0 - abs(f2 * 2.0 - 1.0);
+	float heat = clamp(pow(crack, 2.2) * 1.35 + (1.0 - r) * 0.55 - 0.18, 0.0, 1.0);
+	float rim_cool = 1.0 - smoothstep(0.68, 0.99, r + (f1 - 0.5) * 0.22);
+	heat *= rim_cool;
+	vec3 crust = vec3(0.08, 0.07, 0.08);
+	vec3 red_lava = vec3(0.95, 0.20, 0.02);
+	vec3 hot_lava = vec3(1.0, 0.72, 0.16);
+	vec3 col = mix(crust, red_lava, smoothstep(0.14, 0.48, heat));
+	col = mix(col, hot_lava, smoothstep(0.52, 0.88, heat));
+	ALBEDO = col * (1.0 + heat * 1.45);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+# ==============================================================================
+# #21 ACTIVE CALDERA MAGMA VENT & VOLCANIC PLUME (ARCHIPELAGO FLAVOR #1)
+# ==============================================================================
+static func build_caldera_magma_vent(parent: Node3D, pos: Vector3, radius: float = 128.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "CalderaMagmaVent"
+	root.position = pos
+	parent.add_child(root)
+
+	var st_rock := SurfaceTool.new()
+	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var obsidian := Color(0.10, 0.09, 0.11)
+	var basalt := Color(0.17, 0.16, 0.17)
+	var scorch := Color(0.22, 0.15, 0.12)
+	var ash_rim := Color(0.13, 0.12, 0.12)
+
+	# 1. Wide dark volcanic ash / cooled-basalt scorch apron so green grass never touches glowing lava
+	var pool_y := 14.0
+	var apron_segs := 28
+	var apron_r := radius * 1.18
+	for si in range(apron_segs):
+		var a0 := float(si) * TAU / float(apron_segs)
+		var a1 := float(si + 1) * TAU / float(apron_segs)
+		var r0_in := radius * 0.52
+		var r1_in := radius * 0.52
+		var r0_out := apron_r * (0.92 + 0.10 * sin(a0 * 4.0 + 0.6))
+		var r1_out := apron_r * (0.92 + 0.10 * sin(a1 * 4.0 + 0.6))
+		var p00 := Vector3(cos(a0) * r0_in, pool_y - 1.5, sin(a0) * r0_in)
+		var p01 := Vector3(cos(a1) * r1_in, pool_y - 1.5, sin(a1) * r1_in)
+		var p10 := Vector3(cos(a0) * r0_out, pool_y + 7.0, sin(a0) * r0_out)
+		var p11 := Vector3(cos(a1) * r1_out, pool_y + 7.0, sin(a1) * r1_out)
+		_add_quad(st_rock, p00, p01, p11, p10, ash_rim if (si % 2 == 0) else obsidian)
+
+	# 2. Multi-ring organic Magma Lake with animated FBM obsidian-crust & incandescent lava veins (ZERO pie-slice striping!)
+	var st_lava := SurfaceTool.new()
+	st_lava.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var lava_rings := 5
+	var lava_segs := 28
+	var core_r := radius * 0.78
+	for ri in range(lava_rings):
+		var f0 := float(ri) / float(lava_rings)
+		var f1 := float(ri + 1) / float(lava_rings)
+		for si in range(lava_segs):
+			var a0 := float(si) * TAU / float(lava_segs)
+			var a1 := float(si + 1) * TAU / float(lava_segs)
+			var n0 := 1.0 + 0.12 * sin(a0 * 5.0 + 0.4) * f0
+			var n1 := 1.0 + 0.12 * sin(a1 * 5.0 + 0.4) * f0
+			var m0 := 1.0 + 0.12 * sin(a0 * 5.0 + 0.4) * f1
+			var m1 := 1.0 + 0.12 * sin(a1 * 5.0 + 0.4) * f1
+			var p00 := Vector3(cos(a0) * core_r * f0 * n0, pool_y + f0 * f0 * 1.6, sin(a0) * core_r * f0 * n0)
+			var p01 := Vector3(cos(a1) * core_r * f0 * n1, pool_y + f0 * f0 * 1.6, sin(a1) * core_r * f0 * n1)
+			var p10 := Vector3(cos(a0) * core_r * f1 * m0, pool_y + f1 * f1 * 1.6, sin(a0) * core_r * f1 * m0)
+			var p11 := Vector3(cos(a1) * core_r * f1 * m1, pool_y + f1 * f1 * 1.6, sin(a1) * core_r * f1 * m1)
+			var uv00 := Vector2(0.5 + cos(a0) * f0 * 0.48, 0.5 + sin(a0) * f0 * 0.48)
+			var uv01 := Vector2(0.5 + cos(a1) * f0 * 0.48, 0.5 + sin(a1) * f0 * 0.48)
+			var uv10 := Vector2(0.5 + cos(a0) * f1 * 0.48, 0.5 + sin(a0) * f1 * 0.48)
+			var uv11 := Vector2(0.5 + cos(a1) * f1 * 0.48, 0.5 + sin(a1) * f1 * 0.48)
+			st_lava.set_uv(uv00); st_lava.add_vertex(p00)
+			st_lava.set_uv(uv10); st_lava.add_vertex(p10)
+			st_lava.set_uv(uv11); st_lava.add_vertex(p11)
+			if ri > 0:
+				st_lava.set_uv(uv00); st_lava.add_vertex(p00)
+				st_lava.set_uv(uv11); st_lava.add_vertex(p11)
+				st_lava.set_uv(uv01); st_lava.add_vertex(p01)
+	var lava_mi := MeshInstance3D.new()
+	lava_mi.name = "CalderaMagmaMesh"
+	lava_mi.mesh = st_lava.commit()
+	lava_mi.material_override = _make_magma_shader_mat()
+	lava_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(lava_mi)
+
+	# 3. Sculpted craggy basalt spires & jagged volcanic rim outcrops (replacing boxy frustums!)
+	for ci in range(16):
+		var ca := float(ci) * TAU / 16.0 + 0.14
+		var dist := radius * (0.72 + 0.24 * fmod(float(ci) * 0.37, 1.0))
+		var rx := 18.0 + 10.0 * sin(float(ci) * 1.9)
+		var rz := 15.0 + 8.0 * cos(float(ci) * 2.3)
+		var sh := 16.0 + 14.0 * fmod(float(ci) * 0.61, 1.0)
+		_add_craggy_rock(
+			st_rock,
+			Vector3(cos(ca) * dist, pool_y - 6.0, sin(ca) * dist),
+			rx, rz, sh,
+			float(ci) * 2.7,
+			obsidian,
+			scorch if (ci % 3 == 0) else basalt,
+			7
+		)
+	# Irregular low craggy obsidian crust islands floating inside the magma lake
+	for pi in range(5):
+		var pa := float(pi) * TAU / 5.0 + 0.35
+		var pr := core_r * (0.36 + 0.20 * float(pi % 2))
+		_add_craggy_rock(
+			st_rock,
+			Vector3(cos(pa) * pr, pool_y - 1.2, sin(pa) * pr),
+			14.0, 11.0, 5.2,
+			float(pi) * 4.3 + 1.1,
+			obsidian, basalt, 7
+		)
+
+	_commit_mesh(root, st_rock, _vcol_mat(0.88, 0.08), "CalderaObsidianMesh")
+
+	# Warm volcanic underglow illuminating the sunken caldera bowl walls
+	var glow := OmniLight3D.new()
+	glow.position = Vector3(0.0, 32.0, 0.0)
+	glow.light_color = Color(1.0, 0.42, 0.12)
+	glow.light_energy = 10.5
+	glow.omni_range = 360.0
+	glow.omni_attenuation = 1.3
+	glow.shadow_enabled = false
+	root.add_child(glow)
+
+	# 3. Towering Soft Volumetric FBM Volcanic Steam & Ash Plume (using SMOKE_PUFF_SHADER billboards)
+	var puff_quad := QuadMesh.new()
+	puff_quad.size = Vector2(1.0, 1.0)
+	for k in range(14):
+		var t := float(k) / 13.0
+		var pm := MeshInstance3D.new()
+		pm.mesh = puff_quad
+		var drift_x := lerpf(0.0, 115.0, t * t) + sin(float(k) * 1.7) * 18.0
+		var drift_z := lerpf(0.0, -65.0, t * t) + cos(float(k) * 2.1) * 16.0
+		pm.position = Vector3(drift_x, 34.0 + t * 360.0, drift_z)
+		var s := lerpf(62.0, 185.0, t)
+		pm.scale = Vector3(s, s * 0.92, s)
+		var pmat := ShaderMaterial.new()
+		pmat.shader = SMOKE_PUFF_SHADER
+		var lit_c := Color(0.95, 0.50, 0.28).lerp(Color(0.76, 0.78, 0.82), minf(1.0, t * 2.4))
+		var sh_c := Color(0.42, 0.20, 0.14).lerp(Color(0.36, 0.38, 0.42), minf(1.0, t * 2.0))
+		var alpha := lerpf(0.56, 0.24, t)
+		pmat.set_shader_parameter("lit_color", Color(lit_c.r, lit_c.g, lit_c.b, alpha))
+		pmat.set_shader_parameter("shadow_color", Color(sh_c.r, sh_c.g, sh_c.b, alpha))
+		pm.material_override = pmat
+		pm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(pm)
+
+	var plume := GPUParticles3D.new()
+	plume.name = "VolcanicPlumeParticles"
+	plume.position = Vector3(0.0, 18.0, 0.0)
+	plume.amount = 24
+	plume.lifetime = 15.0
+	plume.preprocess = 10.0
+	plume.visibility_aabb = AABB(Vector3(-260, -20, -260), Vector3(520, 520, 520))
+	var pproc := ParticleProcessMaterial.new()
+	pproc.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pproc.emission_sphere_radius = 30.0
+	pproc.direction = Vector3(0.26, 1.0, -0.15).normalized()
+	pproc.spread = 15.0
+	pproc.initial_velocity_min = 24.0
+	pproc.initial_velocity_max = 36.0
+	pproc.gravity = Vector3(2.4, 0.4, -1.2)
+	pproc.scale_min = 48.0
+	pproc.scale_max = 115.0
+	plume.process_material = pproc
+	var part_smat := ShaderMaterial.new()
+	part_smat.shader = SMOKE_PUFF_SHADER
+	part_smat.set_shader_parameter("lit_color", Color(0.74, 0.75, 0.78, 0.34))
+	part_smat.set_shader_parameter("shadow_color", Color(0.34, 0.36, 0.40, 0.34))
+	var part_quad := QuadMesh.new()
+	part_quad.size = Vector2(1.0, 1.0)
+	part_quad.material = part_smat
+	plume.draw_pass_1 = part_quad
+	plume.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(plume)
+	return root
+
+# ==============================================================================
+# #22 FLY-THROUGH BASALT SEA ARCH ("NEEDLE ARCH") (ARCHIPELAGO FLAVOR #2)
+# ==============================================================================
+static func build_basalt_sea_arch(
+	parent: Node3D,
+	pos: Vector3,
+	rot_y: float = 0.0,
+	span_w: float = 116.0,
+	arch_h: float = 82.0
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = "BasaltSeaArch"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var basalt_dk := Color(0.16, 0.16, 0.18)
+	var basalt_mid := Color(0.24, 0.23, 0.25)
+	var basalt_wet := Color(0.11, 0.12, 0.14)
+	var moss := Color(0.15, 0.35, 0.13)
+	var foam := Color(0.84, 0.94, 0.96)
+
+	# Sculpted 16-segment hollow basalt arch spanning from -span_w*0.58 to +span_w*0.58
+	var segs := 16
+	var ring_pts := 8
+	var rx := span_w * 0.58
+	var ry := arch_h + 6.0
+	var prev_ring: Array = []
+	var prev_cy := 0.0
+
+	for si in range(segs + 1):
+		var frac := float(si) / float(segs)
+		# Sweep from below seabed (-16 deg) up over the crown to +196 deg
+		var theta := lerpf(deg_to_rad(-16.0), deg_to_rad(196.0), frac)
+		var cx := -cos(theta) * rx
+		var cy := sin(theta) * ry
+		var tang := Vector3(sin(theta) * rx, cos(theta) * ry, 0.0).normalized()
+		var rad_n := Vector3(-tang.y, tang.x, 0.0).normalized()
+		var depth_n := Vector3(0.0, 0.0, 1.0)
+
+		# Thicker craggy sea-level piers tapering cleanly into a sculpted natural bridge crown
+		var height_t := clampf(sin(theta), 0.0, 1.0)
+		var thick_r := lerpf(21.0, 11.5, pow(height_t, 0.75))
+		var thick_z := lerpf(26.0, 15.0, pow(height_t, 0.75))
+
+		var cur_ring: Array = []
+		for ri in range(ring_pts):
+			var a := float(ri) * TAU / float(ring_pts)
+			var crag := 1.0 + 0.18 * sin(float(si) * 2.3 + float(ri) * 1.7) + 0.10 * cos(float(si) * 4.1 - float(ri) * 2.1)
+			var off := rad_n * (cos(a) * thick_r * crag) + depth_n * (sin(a) * thick_z * crag)
+			cur_ring.append(Vector3(cx, cy, 0.0) + off)
+
+		if si > 0:
+			var seg_center_y := (prev_cy + cy) * 0.5
+			for ri in range(ring_pts):
+				var rn := (ri + 1) % ring_pts
+				var p00: Vector3 = prev_ring[ri]
+				var p01: Vector3 = prev_ring[rn]
+				var p10: Vector3 = cur_ring[ri]
+				var p11: Vector3 = cur_ring[rn]
+				var avg_y := (p00.y + p01.y + p10.y + p11.y) * 0.25
+				var c := basalt_mid
+				if avg_y < 6.0:
+					c = basalt_wet
+				elif avg_y > seg_center_y + 4.5 and avg_y > arch_h * 0.62:
+					# Lush tropical moss cleanly on the TOP crown (never on the underside!)
+					c = moss
+				elif (si + ri) % 3 == 0:
+					c = basalt_dk
+				_add_quad(st, p00, p10, p11, p01, c)
+		prev_ring = cur_ring
+		prev_cy = cy
+
+	# Flanking sculpted craggy basalt sea-stack pinnacles anchoring both sides into the ocean floor (ZERO boxy frustums!)
+	var foam_mat := _make_soft_foam_mat(Color(0.84, 0.96, 0.98), 0.76)
+	var surf_quad := QuadMesh.new()
+	surf_quad.size = Vector2(1.0, 1.0)
+	for side_v in [-1.0, 1.0]:
+		var side: float = float(side_v)
+		var bx: float = side * (rx + 18.0)
+		_add_craggy_rock(st, Vector3(bx, -26.0, 12.0 * side), 22.0, 19.0, 62.0, 1.4 + side * 2.1, basalt_dk, moss, 8)
+		_add_craggy_rock(st, Vector3(bx + side * 22.0, -26.0, -14.0 * side), 15.0, 14.0, 44.0, 4.7 - side * 1.3, basalt_mid, basalt_dk, 7)
+		# Soft translucent FBM surf foam rings feathering organically into the ocean at y = 0.28
+		for s_cfg in [
+			{"pos": Vector3(side * rx, 0.28, 0.0), "sz": 78.0},
+			{"pos": Vector3(bx, 0.26, 12.0 * side), "sz": 56.0},
+		]:
+			var sm := MeshInstance3D.new()
+			sm.mesh = surf_quad
+			sm.material_override = foam_mat
+			sm.position = s_cfg.pos
+			sm.rotation.x = -PI * 0.5
+			sm.scale = Vector3(float(s_cfg.sz), float(s_cfg.sz), 1.0)
+			sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			root.add_child(sm)
+
+	_commit_mesh(root, st, _vcol_mat(0.86, 0.06), "BasaltSeaArchMesh")
+
+	# Clean hollow fly-through colliders (widened outward to cover pinnacles while keeping 106.5m x 82m clear center tunnel!)
+	_add_box_col(root, Vector3(-rx - 8.0, arch_h * 0.45, 0.0), Vector3(44.0, arch_h * 1.05, 48.0))
+	_add_box_col(root, Vector3(rx + 8.0, arch_h * 0.45, 0.0), Vector3(44.0, arch_h * 1.05, 48.0))
+	_add_box_col(root, Vector3(0.0, arch_h + 10.0, 0.0), Vector3(span_w * 0.96, 20.0, 32.0))
+	return root
+
+# ==============================================================================
+# #23 CASCADING TROPICAL CLIFFSIDE WATERFALL & PLUNGE POOL (ARCHIPELAGO FLAVOR #3)
+# ==============================================================================
+static func build_tropical_waterfall(
+	parent: Node3D,
+	top_pos: Vector3,
+	bot_pos: Vector3,
+	width: float = 36.0
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = "TropicalWaterfall"
+	root.position = bot_pos
+	parent.add_child(root)
+
+	var rel_top := top_pos - bot_pos
+	var horiz := Vector3(rel_top.x, 0.0, rel_top.z)
+	var horiz_len := maxf(1.0, horiz.length())
+	var back_dir := horiz / horiz_len
+	var right_dir := Vector3(-back_dir.z, 0.0, back_dir.x).normalized()
+	var drop_h := maxf(46.0, rel_top.y)
+	var yaw_deg := rad_to_deg(atan2(-back_dir.x, -back_dir.z))
+
+	# 1. Organic Asymmetric Basalt Cliff Cluster (8 overlapping craggy spires — ZERO brutalist boxes!)
+	var st_rock := SurfaceTool.new()
+	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rock_dk := Color(0.18, 0.18, 0.20)
+	var rock_wet := Color(0.11, 0.13, 0.15)
+	var moss := Color(0.13, 0.33, 0.12)
+
+	var cliff_h := drop_h + 10.0
+	var rock_cluster := [
+		{"b": 50.0, "r": 0.0, "rx": width * 0.95, "rz": 34.0, "h": cliff_h + 4.0, "s": 1.1, "c": rock_wet},
+		{"b": 38.0, "r": -width * 0.92, "rx": 34.0, "rz": 32.0, "h": cliff_h * 1.14, "s": 2.4, "c": rock_dk},
+		{"b": 22.0, "r": -width * 1.38, "rx": 26.0, "rz": 24.0, "h": cliff_h * 0.72, "s": 3.8, "c": rock_wet},
+		{"b": 56.0, "r": -width * 0.58, "rx": 30.0, "rz": 28.0, "h": cliff_h * 1.06, "s": 5.2, "c": rock_dk},
+		{"b": 36.0, "r": width * 0.88, "rx": 32.0, "rz": 30.0, "h": cliff_h * 0.94, "s": 6.7, "c": rock_dk},
+		{"b": 18.0, "r": width * 1.32, "rx": 24.0, "rz": 22.0, "h": cliff_h * 0.58, "s": 8.1, "c": rock_wet},
+		{"b": 58.0, "r": width * 0.45, "rx": 28.0, "rz": 26.0, "h": cliff_h * 1.02, "s": 9.5, "c": rock_dk},
+		{"b": 20.0, "r": width * 0.46, "rx": 18.0, "rz": 16.0, "h": cliff_h * 0.46, "s": 11.2, "c": rock_wet},
+	]
+	for rc in rock_cluster:
+		var rpos: Vector3 = back_dir * float(rc.b) + right_dir * float(rc.r) + Vector3(0.0, -16.0, 0.0)
+		_add_craggy_rock(st_rock, rpos, float(rc.rx), float(rc.rz), float(rc.h) + 16.0, float(rc.s), rc.c, moss, 8)
+
+	# Irregular mossy basalt boulders framing the open-water turquoise plunge pool
+	for bi in range(7):
+		var ba := float(bi) * PI / 6.0 - PI * 0.5
+		var bdir := (-back_dir * cos(ba) + right_dir * sin(ba)).normalized()
+		var bpos := bdir * (width * 1.08 + 7.0 * sin(float(bi) * 2.1)) - back_dir * 8.0 + Vector3(0.0, -6.0, 0.0)
+		_add_craggy_rock(st_rock, bpos, 11.0 + 3.0 * (bi % 2), 9.5 + 2.5 * (bi % 3), 11.0 + 5.0 * (bi % 2), float(bi) * 3.3, rock_wet, moss, 7)
+	_commit_mesh(root, st_rock, _vcol_mat(0.86, 0.06), "WaterfallCliffMesh")
+
+	# 2. Animated Staggered Multi-Chute WATERFALL_SHADER Cascade (natural staggered rock-ledge lips, no flat curtain!)
+	var wf_mat := ShaderMaterial.new()
+	wf_mat.shader = WATERFALL_SHADER
+	wf_mat.set_shader_parameter("speed", 2.05)
+
+	var ribbons := [
+		{"off": -2.0, "w": width * 0.88, "lip_y": cliff_h - 4.0, "lip_b": 14.0, "bulge": 14.0},
+		{"off": width * 0.48, "w": width * 0.40, "lip_y": cliff_h * 0.78, "lip_b": 11.0, "bulge": 10.0},
+		{"off": -width * 0.46, "w": width * 0.34, "lip_y": cliff_h * 0.86, "lip_b": 12.0, "bulge": 9.5},
+	]
+	var st_wf := SurfaceTool.new()
+	st_wf.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows := 12
+	for rb in ribbons:
+		var roff: float = float(rb.off)
+		var rw: float = float(rb.w) * 0.5
+		var rbulge: float = float(rb.bulge)
+		var lip_p := back_dir * float(rb.lip_b) + Vector3(0.0, float(rb.lip_y), 0.0) + right_dir * roff
+		var splash_p := -back_dir * 14.0 + Vector3(0.0, 0.4, 0.0) + right_dir * (roff * 1.08)
+		for ri in range(rows):
+			var v0 := float(ri) / float(rows)
+			var v1 := float(ri + 1) / float(rows)
+			var c0 := lip_p.lerp(splash_p, v0) - back_dir * (sin(v0 * PI) * rbulge)
+			var c1 := lip_p.lerp(splash_p, v1) - back_dir * (sin(v1 * PI) * rbulge)
+			c0.y = lerpf(lip_p.y, splash_p.y, pow(v0, 1.38))
+			c1.y = lerpf(lip_p.y, splash_p.y, pow(v1, 1.38))
+			var w0 := lerpf(rw * 0.80, rw * 1.30, v0)
+			var w1 := lerpf(rw * 0.80, rw * 1.30, v1)
+			var l0 := c0 - right_dir * w0
+			var r0 := c0 + right_dir * w0
+			var l1 := c1 - right_dir * w1
+			var r1 := c1 + right_dir * w1
+			st_wf.set_uv(Vector2(0.0, v0)); st_wf.add_vertex(l0)
+			st_wf.set_uv(Vector2(1.0, v0)); st_wf.add_vertex(r0)
+			st_wf.set_uv(Vector2(1.0, v1)); st_wf.add_vertex(r1)
+			st_wf.set_uv(Vector2(0.0, v0)); st_wf.add_vertex(l0)
+			st_wf.set_uv(Vector2(1.0, v1)); st_wf.add_vertex(r1)
+			st_wf.set_uv(Vector2(0.0, v1)); st_wf.add_vertex(l1)
+	var wf_mi := MeshInstance3D.new()
+	wf_mi.name = "WaterfallRibbonMesh"
+	wf_mi.mesh = st_wf.commit()
+	wf_mi.material_override = wf_mat
+	wf_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(wf_mi)
+
+	# 3. Soft Radial-Alpha Turquoise Plunge Pool + Volumetric FBM Splash Mist + Cliff Collider
+	_add_box_col(root, back_dir * 40.0 + Vector3(0.0, cliff_h * 0.45, 0.0), Vector3(width * 2.4, cliff_h, 66.0), deg_to_rad(yaw_deg))
+	var pool_mi := MeshInstance3D.new()
+	var pool_quad := QuadMesh.new()
+	pool_quad.size = Vector2(width * 2.8, width * 2.5)
+	pool_mi.mesh = pool_quad
+	pool_mi.position = -back_dir * 16.0 + Vector3(0.0, 0.30, 0.0)
+	pool_mi.rotation.x = -PI * 0.5
+	pool_mi.material_override = _make_soft_foam_mat(Color(0.52, 0.94, 0.98), 0.80)
+	pool_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(pool_mi)
+
+	var mist_quad := QuadMesh.new()
+	mist_quad.size = Vector2(1.0, 1.0)
+	var mist_smat := ShaderMaterial.new()
+	mist_smat.shader = SMOKE_PUFF_SHADER
+	mist_smat.set_shader_parameter("lit_color", Color(0.95, 0.99, 1.0, 0.44))
+	mist_smat.set_shader_parameter("shadow_color", Color(0.74, 0.88, 0.94, 0.40))
+	for mi in range(6):
+		var mp := MeshInstance3D.new()
+		mp.mesh = mist_quad
+		mp.material_override = mist_smat
+		var spread := (float(mi) - 2.5) * (width * 0.28)
+		mp.position = -back_dir * (16.0 + float(mi % 2) * 10.0) + right_dir * spread + Vector3(0.0, 14.0 + float(mi % 3) * 8.0, 0.0)
+		var ms := 38.0 + float(mi % 3) * 14.0
+		mp.scale = Vector3(ms, ms * 0.85, ms)
+		mp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mp)
+	return root
+
+# ==============================================================================
+# #24 HALF-SUBMERGED WWII BATTLESHIP / CRUISER WRECK (ARCHIPELAGO FLAVOR #4)
+# ==============================================================================
+static func build_battleship_wreck(parent: Node3D, pos: Vector3, rot_y: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "BattleshipWreck"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	# Listing & stern-down hull transform (19 deg starboard roll + 5.5 deg pitch so stern sits half-submerged, bow proud!)
+	var hull_root := Node3D.new()
+	hull_root.name = "WreckHullRoot"
+	hull_root.position = Vector3(0.0, -1.2, 0.0)
+	hull_root.rotation_degrees = Vector3(5.5, 0.0, 19.0)
+	root.add_child(hull_root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var hull_grey := Color(0.32, 0.35, 0.37)
+	var hull_rust := Color(0.46, 0.22, 0.12)
+	var hull_dk := Color(0.24, 0.14, 0.10)
+	var deck_teak := Color(0.42, 0.34, 0.24)
+	var super_grey := Color(0.40, 0.43, 0.45)
+	var gun_metal := Color(0.22, 0.24, 0.26)
+
+	# 1. 142m Flared Armored Battleship Hull with realistic horizontal waterline rust/antifouling belt
+	var hull_sections := [
+		{"z": -72.0, "w": 2.2, "h": 13.5},
+		{"z": -56.0, "w": 11.5, "h": 13.0},
+		{"z": -28.0, "w": 21.0, "h": 12.2},
+		{"z": 12.0, "w": 22.0, "h": 11.8},
+		{"z": 46.0, "w": 17.0, "h": 11.2},
+		{"z": 70.0, "w": 8.5, "h": 10.6},
+	]
+	var belt_rust := hull_rust.lerp(hull_dk, 0.35)
+	var y_wl := 1.6
+	var yb := -14.0
+	for i in range(hull_sections.size() - 1):
+		var s0: Dictionary = hull_sections[i]
+		var s1: Dictionary = hull_sections[i + 1]
+		var z0: float = float(s0.z); var z1: float = float(s1.z)
+		var w0: float = float(s0.w) * 0.5; var w1: float = float(s1.w) * 0.5
+		var y0: float = float(s0.h) - 6.0; var y1: float = float(s1.h) - 6.0
+		var col_up: Color = hull_grey.darkened(0.025 * float(i))
+		var col_lo: Color = belt_rust.darkened(0.02 * float(i))
+		var w0_wl := w0 * 0.94; var w1_wl := w1 * 0.94
+		var w0_b := w0 * 0.78; var w1_b := w1 * 0.78
+		# Teak/weathered steel deck
+		_add_quad(st, Vector3(-w0, y0, z0), Vector3(w0, y0, z0), Vector3(w1, y1, z1), Vector3(-w1, y1, z1), deck_teak if (i % 2 == 0) else hull_rust.lerp(deck_teak, 0.55))
+		# Port upper grey freeboard + lower rusted waterline belt
+		_add_quad(st, Vector3(-w0_wl, y_wl, z0), Vector3(-w0, y0, z0), Vector3(-w1, y1, z1), Vector3(-w1_wl, y_wl, z1), col_up)
+		_add_quad(st, Vector3(-w0_b, yb, z0), Vector3(-w0_wl, y_wl, z0), Vector3(-w1_wl, y_wl, z1), Vector3(-w1_b, yb, z1), col_lo)
+		# Starboard upper grey freeboard + lower rusted waterline belt
+		_add_quad(st, Vector3(w0, y0, z0), Vector3(w0_wl, y_wl, z0), Vector3(w1_wl, y_wl, z1), Vector3(w1, y1, z1), col_up.darkened(0.06))
+		_add_quad(st, Vector3(w0_wl, y_wl, z0), Vector3(w0_b, yb, z0), Vector3(w1_b, yb, z1), Vector3(w1_wl, y_wl, z1), col_lo.darkened(0.06))
+	# Weathered naval-grey transom stern cap
+	_add_quad(st, Vector3(-4.25, 4.6, 70.0), Vector3(4.25, 4.6, 70.0), Vector3(3.3, yb, 70.0), Vector3(-3.3, yb, 70.0), hull_grey.darkened(0.15))
+
+	# 2. Fractured Bridge Pagoda Superstructure & Listing Funnel
+	_add_box(st, _xf(Vector3(0.0, 10.5, -4.0)), Vector3(13.5, 9.0, 26.0), super_grey, hull_rust)
+	_add_box(st, _xf(Vector3(0.0, 18.0, -9.0), Vector3(0.0, 0.0, 4.0)), Vector3(9.5, 7.5, 13.0), super_grey, hull_rust)
+	_add_box(st, _xf(Vector3(0.0, 23.2, -10.5), Vector3(0.0, 0.0, 6.0)), Vector3(12.5, 2.8, 5.2), hull_grey, hull_rust) # Bridge wings
+	# Rusted raked funnel smokestack
+	_add_cyl(st, _xf(Vector3(0.0, 17.5, 12.0), Vector3(12.0, 0.0, 5.0)), 3.8, 3.3, 14.5, 12, hull_rust, true, true)
+	_add_cyl(st, _xf(Vector3(0.0, 24.4, 13.5), Vector3(12.0, 0.0, 5.0)), 3.4, 3.4, 2.2, 12, gun_metal, true, true)
+	# Leaning broken tripod foremast
+	var mast_top := Vector3(1.8, 38.0, -7.0)
+	_add_beam(st, Vector3(0.0, 21.0, -10.0), mast_top, 0.72, hull_rust)
+	_add_beam(st, Vector3(-3.2, 20.5, -5.0), mast_top, 0.52, super_grey)
+	_add_beam(st, Vector3(3.2, 20.5, -5.0), mast_top, 0.52, super_grey)
+	_add_beam(st, mast_top + Vector3(-5.8, -5.5, 0.0), mast_top + Vector3(5.8, -4.2, 0.0), 0.36, hull_rust) # Cross yardarm
+
+	# 3. Forward Twin Main Gun Turrets (Turret B twisted askew with jagged elevated barrels!) + Aft Turret
+	var turrets := [
+		{"pos": Vector3(0.0, 8.8, -42.0), "yaw": -14.0, "elev": 18.0, "dir": -1.0},
+		{"pos": Vector3(0.0, 11.4, -27.0), "yaw": 34.0, "elev": 28.0, "dir": -1.0},
+		{"pos": Vector3(0.0, 7.6, 38.0), "yaw": -22.0, "elev": 12.0, "dir": 1.0},
+	]
+	for t_cfg in turrets:
+		var tp: Vector3 = t_cfg.pos
+		var tyaw: float = float(t_cfg.yaw)
+		var telev: float = float(t_cfg.elev)
+		var tdir: float = float(t_cfg.dir)
+		var t_xf := _xf(tp, Vector3(0.0, tyaw, 0.0))
+		_add_cyl(st, _xf(tp + Vector3(0.0, -1.6, 0.0)), 4.6, 4.6, 2.8, 12, hull_grey, true)
+		_add_box(st, t_xf, Vector3(8.2, 3.6, 9.6), super_grey, hull_rust)
+		for bx in [-2.1, 0.0, 2.1]:
+			var b_start := t_xf * Vector3(float(bx), 0.3, tdir * 4.2)
+			var b_end := t_xf * Vector3(float(bx), 0.3 + sin(deg_to_rad(telev)) * 13.5, tdir * (4.2 + cos(deg_to_rad(telev)) * 13.5))
+			_add_beam(st, b_start, b_end, 0.44, gun_metal)
+
+	_commit_mesh(hull_root, st, _vcol_mat(0.76, 0.34), "BattleshipWreckMesh")
+
+	# 4. Turquoise Reef Shoal & Soft Whitewater Surf Collar hugging the grounded hull at y = 0.28
+	var foam_mat := _make_soft_foam_mat(Color(0.56, 0.92, 0.94), 0.72)
+	var surf_quad := QuadMesh.new()
+	surf_quad.size = Vector2(1.0, 1.0)
+	for s_z in [-44.0, 0.0, 42.0]:
+		var sm := MeshInstance3D.new()
+		sm.mesh = surf_quad
+		sm.material_override = foam_mat
+		sm.position = Vector3(4.0, 0.28, float(s_z))
+		sm.rotation.x = -PI * 0.5
+		sm.scale = Vector3(54.0, 68.0, 1.0)
+		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(sm)
+
+	# Accurate hull & superstructure colliders
+	_add_box_col(hull_root, Vector3(0.0, 4.0, 0.0), Vector3(22.0, 14.0, 138.0))
+	_add_box_col(hull_root, Vector3(0.0, 22.0, -4.0), Vector3(13.0, 28.0, 32.0))
+	return root
+
+# ==============================================================================
+# #25 HEADLAND STRIPED LIGHTHOUSE WITH ROTATING BEACON (ARCHIPELAGO FLAVOR #5)
+# ==============================================================================
+static func build_coastal_lighthouse(parent: Node3D, pos: Vector3, rot_y: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "CoastalLighthouse"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var basalt := Color(0.20, 0.20, 0.22)
+	var moss := Color(0.14, 0.34, 0.13)
+	var conc := Color(0.62, 0.63, 0.60)
+	var stripe_w := Color(0.95, 0.96, 0.97)
+	var stripe_r := Color(0.86, 0.18, 0.14)
+	var iron_dk := Color(0.14, 0.16, 0.18)
+	var glass := Color(0.18, 0.44, 0.58)
+	var roof_red := Color(0.68, 0.20, 0.16)
+
+	# 1. Sculpted volcanic basalt promontory base + circular masonry plinth (zero floating corners!)
+	_add_craggy_rock(st, Vector3(0.0, -28.0, 0.0), 34.0, 32.0, 31.0, 1.7, basalt, moss, 9)
+	_add_craggy_rock(st, Vector3(16.0, -28.0, -8.0), 22.0, 20.0, 27.0, 4.2, basalt, moss, 8)
+	_add_cyl(st, _xf(Vector3(0.0, -8.0, 0.0)), 14.5, 12.2, 24.0, 16, conc, true, true)
+
+	# 2. Tall 46m Tapered Red-and-White Striped Lighthouse Tower (6 bold alternating bands!)
+	var tower_y0 := 4.0
+	var bands := 6
+	var band_h := 7.2
+	for bi in range(bands):
+		var t0 := float(bi) / float(bands)
+		var t1 := float(bi + 1) / float(bands)
+		var r0 := lerpf(6.8, 3.9, t0)
+		var r1 := lerpf(6.8, 3.9, t1)
+		var cy := tower_y0 + (float(bi) + 0.5) * band_h
+		var bcol := stripe_w if (bi % 2 == 0) else stripe_r
+		_add_cyl(st, _xf(Vector3(0.0, cy, 0.0)), r0, r1, band_h + 0.08, 18, bcol, true, true)
+
+	# Cantilevered black iron gallery deck, railing ring, lantern pillars & red cupola dome
+	var gal_y := tower_y0 + float(bands) * band_h
+	_add_cyl(st, _xf(Vector3(0.0, gal_y + 0.9, 0.0)), 5.8, 5.8, 1.8, 18, iron_dk, true, true)
+	for ri in range(12):
+		var a0 := float(ri) * TAU / 12.0
+		var a1 := float(ri + 1) * TAU / 12.0
+		_add_beam(st, Vector3(cos(a0) * 5.5, gal_y + 1.8, sin(a0) * 5.5), Vector3(cos(a0) * 5.5, gal_y + 3.6, sin(a0) * 5.5), 0.22, iron_dk)
+		_add_beam(st, Vector3(cos(a0) * 5.5, gal_y + 3.6, sin(a0) * 5.5), Vector3(cos(a1) * 5.5, gal_y + 3.6, sin(a1) * 5.5), 0.22, iron_dk)
+	# Open iron mullion cage framing the glowing lantern room + cupola cap + lightning finial
+	for mi in range(8):
+		var ma := float(mi) * TAU / 8.0
+		_add_beam(st, Vector3(cos(ma) * 3.65, gal_y + 1.8, sin(ma) * 3.65), Vector3(cos(ma) * 3.65, gal_y + 7.9, sin(ma) * 3.65), 0.18, iron_dk)
+	_add_dome(st, _xf(Vector3(0.0, gal_y + 7.8, 0.0)), 3.9, 4.2, 6, 14, stripe_r)
+	_add_cyl(st, _xf(Vector3(0.0, gal_y + 13.5, 0.0)), 0.35, 0.14, 3.6, 8, iron_dk, true, true)
+
+	# 3. Whitewashed Keeper's Cottage with Pitched Red Roof tucked beside tower
+	var cx := 14.0
+	var cz := -4.0
+	_add_frustum(st, _xf(Vector3(cx, -18.0, cz)), Vector2(20.0, 15.0), Vector2(16.0, 12.0), 22.0, conc, conc)
+	_add_box(st, _xf(Vector3(cx, 7.2, cz)), Vector3(13.5, 6.4, 9.5), stripe_w, conc)
+	_add_frustum(st, _xf(Vector3(cx, 10.4, cz)), Vector2(14.8, 10.8), Vector2(13.2, 1.4), 4.2, roof_red, roof_red.darkened(0.1))
+	_add_box(st, _xf(Vector3(cx - 2.8, 7.6, cz + 4.9)), Vector3(2.4, 2.2, 0.4), glass)
+	_add_box(st, _xf(Vector3(cx + 2.8, 7.6, cz + 4.9)), Vector3(2.4, 2.2, 0.4), glass)
+
+	_commit_mesh(root, st, _vcol_mat(0.54, 0.18), "CoastalLighthouseMesh")
+
+	# 4. Glowing Incandescent Lantern Cylinder (visible through iron mullions!) + Rotating Volumetric Light Beams
+	var lantern_y := gal_y + 4.85
+	var core_mi := MeshInstance3D.new()
+	var core_cyl := CylinderMesh.new()
+	core_cyl.top_radius = 3.25
+	core_cyl.bottom_radius = 3.25
+	core_cyl.height = 5.6
+	core_cyl.radial_segments = 16
+	core_mi.mesh = core_cyl
+	core_mi.position = Vector3(0.0, lantern_y, 0.0)
+	core_mi.material_override = _emissive_mat(Color(1.0, 0.94, 0.72), 5.0)
+	core_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(core_mi)
+
+	var rotor := Node3D.new()
+	rotor.name = "LighthouseBeaconRotor"
+	rotor.position = Vector3(0.0, lantern_y, 0.0)
+	var rot_script := GDScript.new()
+	rot_script.source_code = "extends Node3D\nfunc _process(delta: float) -> void:\n\trotation.y += delta * 0.55\n"
+	rot_script.reload()
+	rotor.set_script(rot_script)
+	root.add_child(rotor)
+
+	var beam_sh := Shader.new()
+	beam_sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, depth_draw_never, cull_disabled;
+uniform vec4 beam_color : source_color = vec4(1.0, 0.94, 0.68, 0.28);
+varying float v_along;
+void vertex() {
+	// bottom (-39.0) = near lantern (1.0), top (+39.0) = far wide end (0.0)
+	v_along = clamp((39.0 - VERTEX.y) / 78.0, 0.0, 1.0);
+}
+void fragment() {
+	float fade = pow(v_along, 2.2) * smoothstep(0.0, 0.18, v_along);
+	float fresnel = pow(abs(dot(normalize(NORMAL), normalize(VIEW))), 1.75);
+	float a = clamp(fade * fresnel * beam_color.a, 0.0, 0.36);
+	ALBEDO = beam_color.rgb * (1.1 + v_along * 0.9);
+	ALPHA = a;
+}
+"""
+	var beam_mat := ShaderMaterial.new()
+	beam_mat.shader = beam_sh
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = 11.5
+	beam_mesh.bottom_radius = 1.4
+	beam_mesh.height = 78.0
+	beam_mesh.radial_segments = 24
+	beam_mesh.cap_top = false
+	beam_mesh.cap_bottom = false
+	for dir_s in [-1.0, 1.0]:
+		var d: float = float(dir_s)
+		var bm := MeshInstance3D.new()
+		bm.mesh = beam_mesh
+		bm.material_override = beam_mat
+		bm.position = Vector3(0.0, 0.0, d * 40.5)
+		bm.rotation.x = d * PI * 0.5
+		bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		rotor.add_child(bm)
+
+	# Tight tower + cottage colliders
+	_add_box_col(root, Vector3(0.0, 26.0, 0.0), Vector3(13.0, 62.0, 13.0))
+	_add_box_col(root, Vector3(cx, 6.0, cz), Vector3(15.0, 14.0, 11.0))
+	return root
+
+# ==============================================================================
+# #26 SHELTERED BAY HARBOR PIER, CRANES & OVERWATER DOCKS (ARCHIPELAGO FLAVOR #6)
+# ==============================================================================
+static func build_harbor_pier_complex(parent: Node3D, pos: Vector3, rot_y: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "HarborPierComplex"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var conc := Color(0.56, 0.58, 0.57)
+	var conc_dk := Color(0.34, 0.36, 0.37)
+	var timber := Color(0.46, 0.34, 0.22)
+	var piling := Color(0.22, 0.18, 0.15)
+	var crane_yel := Color(0.94, 0.72, 0.12)
+	var crane_red := Color(0.82, 0.22, 0.16)
+	var shed_wall := Color(0.44, 0.48, 0.52)
+	var shed_roof := Color(0.28, 0.34, 0.40)
+	var boat_w := Color(0.92, 0.94, 0.96)
+	var boat_hull := Color(0.20, 0.28, 0.36)
+	var cont_cols := [
+		Color(0.78, 0.22, 0.18),
+		Color(0.18, 0.40, 0.68),
+		Color(0.88, 0.66, 0.14),
+		Color(0.18, 0.54, 0.46),
+		Color(0.66, 0.28, 0.20),
+	]
+
+	# 1. Heavy Concrete Seawall Quay Apron anchored into shore (-Z is landward, +Z extends into open bay water)
+	_add_box(st, _xf(Vector3(0.0, -5.0, -24.0)), Vector3(132.0, 17.5, 48.0), conc_dk, conc)
+
+	# 2. Two Long Overwater Finger Piers (+Z) supported on dark timber/concrete pilings
+	var pier_xs := [-34.0, 26.0]
+	for px_v in pier_xs:
+		var px: float = float(px_v)
+		_add_box(st, _xf(Vector3(px, 3.0, 50.0)), Vector3(18.0, 1.8, 102.0), conc_dk, timber)
+		for pz in range(8, 100, 14):
+			for sx in [-7.2, 0.0, 7.2]:
+				_add_cyl(st, _xf(Vector3(px + float(sx), -4.5, float(pz))), 0.85, 0.85, 15.0, 8, piling, true)
+		# Mooring bollards along pier edges
+		for bz in range(12, 98, 18):
+			_add_cyl(st, _xf(Vector3(px - 7.8, 4.4, float(bz))), 0.65, 0.55, 1.2, 8, crane_yel, true, true)
+			_add_cyl(st, _xf(Vector3(px + 7.8, 4.4, float(bz))), 0.65, 0.55, 1.2, 8, crane_yel, true, true)
+
+	# 3. Harbor Logistics Warehouse on West Quay Apron
+	_add_box(st, _xf(Vector3(-34.0, 10.2, -30.0)), Vector3(44.0, 13.0, 24.0), shed_wall, shed_roof)
+	_add_frustum(st, _xf(Vector3(-34.0, 16.7, -30.0)), Vector2(45.5, 25.5), Vector2(44.0, 4.0), 4.6, shed_roof, shed_roof.lightened(0.08))
+
+	# 4. Colorful Shipping Container Stacks on East & Center Quay Apron
+	var stacks := [
+		{"x": 4.0, "z": -20.0, "h": 3},
+		{"x": 16.0, "z": -20.0, "h": 2},
+		{"x": 28.0, "z": -20.0, "h": 3},
+		{"x": 44.0, "z": -22.0, "h": 2},
+		{"x": 4.0, "z": -34.0, "h": 2},
+		{"x": 16.0, "z": -34.0, "h": 3},
+		{"x": 44.0, "z": -34.0, "h": 2},
+	]
+	for si in range(stacks.size()):
+		var sk: Dictionary = stacks[si]
+		var sx: float = float(sk.x)
+		var sz: float = float(sk.z)
+		var sh: int = int(sk.h)
+		for lvl in range(sh):
+			var c_col: Color = cont_cols[(si + lvl * 2) % cont_cols.size()]
+			_add_box(st, _xf(Vector3(sx, 5.5 + float(lvl) * 3.6, sz)), Vector3(9.6, 3.4, 11.5), c_col, c_col.lightened(0.08))
+
+	# 5. Two Yellow-and-Red Harbor Gantry Cranes standing on the finger piers
+	for ci in range(2):
+		var cx: float = float(pier_xs[ci])
+		var cz: float = 28.0 + float(ci) * 34.0
+		var side_reach: float = 1.0 if ci == 0 else -1.0
+		# Portal legs
+		for lx in [-6.5, 6.5]:
+			for lz in [-5.5, 5.5]:
+				_add_beam(st, Vector3(cx + float(lx), 3.8, cz + float(lz)), Vector3(cx + float(lx) * 0.72, 24.0, cz + float(lz) * 0.72), 0.75, crane_yel)
+		# Upper gantry deck & operator cab
+		_add_box(st, _xf(Vector3(cx, 25.0, cz)), Vector3(11.0, 2.8, 10.0), crane_red, crane_yel)
+		_add_box(st, _xf(Vector3(cx + side_reach * 5.0, 21.8, cz)), Vector3(3.6, 3.4, 3.8), boat_w, crane_red)
+		# Long outreach crane boom + apex tie-back cables
+		var apex := Vector3(cx, 37.5, cz)
+		var tip_out := Vector3(cx + side_reach * 26.0, 29.0, cz)
+		var tip_back := Vector3(cx - side_reach * 14.0, 26.0, cz)
+		_add_beam(st, Vector3(cx, 25.8, cz), apex, 0.85, crane_red)
+		_add_beam(st, tip_back, tip_out, 1.05, crane_yel)
+		_add_beam(st, apex, tip_out, 0.32, conc_dk)
+		_add_beam(st, apex, tip_back, 0.32, conc_dk)
+
+	# 6. Three Moored Coastal Patrol Boats / Harbor Tugs alongside the piers
+	var boats := [
+		{"x": -16.0, "z": 58.0, "rot": 0.05},
+		{"x": -52.0, "z": 42.0, "rot": -0.06},
+		{"x": 44.0, "z": 66.0, "rot": 0.04},
+	]
+	for b in boats:
+		var bxf := _xf(Vector3(float(b.x), 1.4, float(b.z)), Vector3(0.0, rad_to_deg(float(b.rot)), 0.0))
+		_add_frustum(st, bxf * _xf(Vector3(0.0, -1.6, 0.0)), Vector2(7.6, 22.0), Vector2(9.2, 26.0), 3.6, boat_hull, conc)
+		_add_box(st, bxf * _xf(Vector3(0.0, 4.2, -2.5)), Vector3(5.6, 4.2, 9.5), boat_w, crane_red)
+		_add_beam(st, bxf * Vector3(0.0, 6.2, -3.5), bxf * Vector3(0.0, 12.5, -2.2), 0.28, conc_dk)
+
+	# 7. Slender Dark-Iron Dock Lamp Posts along outer pier edges (supporting emissive floodlight globes!)
+	var lamp_positions: Array = []
+	for pi_idx in range(pier_xs.size()):
+		var px: float = float(pier_xs[pi_idx])
+		var lx: float = px + (-7.8 if pi_idx == 0 else 7.8)
+		for lz in [18.0, 54.0, 90.0]:
+			_add_cyl(st, _xf(Vector3(lx, 6.4, float(lz))), 0.22, 0.16, 5.2, 6, conc_dk, true, true)
+			lamp_positions.append(Vector3(lx, 9.1, float(lz)))
+
+	_commit_mesh(root, st, _vcol_mat(0.62, 0.22), "HarborPierComplexMesh")
+
+	# Warm harbor dock floodlight globes mounted cleanly atop each pier lamp post
+	var lamp_mat := _emissive_mat(Color(1.0, 0.86, 0.56), 4.2)
+	var lamp_sp := SphereMesh.new()
+	lamp_sp.radius = 0.48
+	lamp_sp.height = 0.96
+	for lpos in lamp_positions:
+		var lm := MeshInstance3D.new()
+		lm.mesh = lamp_sp
+		lm.material_override = lamp_mat
+		lm.position = lpos
+		lm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(lm)
+
+	# Tight per-element colliders (quay, warehouse, shipping container yard, cranes, piers)
+	_add_box_col(root, Vector3(0.0, -2.0, -24.0), Vector3(132.0, 14.0, 48.0))
+	_add_box_col(root, Vector3(-34.0, 11.0, -30.0), Vector3(45.0, 18.0, 25.0))
+	_add_box_col(root, Vector3(24.0, 9.5, -27.0), Vector3(52.0, 11.0, 28.0))
+	for ci in range(2):
+		var px: float = float(pier_xs[ci])
+		_add_box_col(root, Vector3(px, 1.5, 50.0), Vector3(18.0, 6.0, 102.0))
+		_add_box_col(root, Vector3(px, 19.0, 28.0 + float(ci) * 34.0), Vector3(16.0, 34.0, 12.0))
 	return root
