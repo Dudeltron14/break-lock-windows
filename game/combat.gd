@@ -592,7 +592,29 @@ func register_wso(wso_id: int, pilot_id: int, team: int = 0) -> Dictionary:
 	return st
 
 func unregister_wso(wso_id: int) -> void:
+	destroy_wso_predator_for_wso(wso_id)
 	wso_states.erase(wso_id)
+
+func destroy_wso_predator_for_wso(wso_id: int) -> void:
+	if wso_states.has(wso_id):
+		wso_states[wso_id]["active_predator_id"] = 0
+	var i := active_projectiles.size() - 1
+	while i >= 0:
+		var p: Dictionary = active_projectiles[i]
+		if int(p.get("type", -1)) == ProjectileType.WSO_PREDATOR and int(p.get("owner_id", 0)) == wso_id:
+			active_projectiles.remove_at(i)
+		i -= 1
+
+func destroy_wso_predator_for_pilot(pilot_id: int) -> void:
+	var wid := get_wso_for_pilot(pilot_id)
+	if wid > 0:
+		destroy_wso_predator_for_wso(wid)
+	var i := active_projectiles.size() - 1
+	while i >= 0:
+		var p: Dictionary = active_projectiles[i]
+		if int(p.get("type", -1)) == ProjectileType.WSO_PREDATOR and int(p.get("pilot_id", 0)) == pilot_id:
+			active_projectiles.remove_at(i)
+		i -= 1
 
 func get_wso_for_pilot(pilot_id: int) -> int:
 	for wid in wso_states:
@@ -751,8 +773,10 @@ func fire_wso_weapon(wso_id: int, pilot_id: int, origin: Vector3, aim_dir: Vecto
 			"target_id": 0,
 			"decoyed": false,
 			"tracking_lost": false,
+			"fuel": 18.0,
+			"fuel_max": 18.0,
 			"lifetime": 0.0,
-			"max_lifetime": 18.0,
+			"max_lifetime": 45.0,
 		}
 		ws["active_predator_id"] = _next_proj_id
 		_next_proj_id += 1
@@ -2092,17 +2116,33 @@ func update_projectiles(delta: float, space_state: PhysicsDirectSpaceState3D, al
 				var init_dir: Vector3 = p.velocity.normalized() if p.velocity.length_squared() > 1.0 else Vector3.FORWARD
 				var init_up: Vector3 = Vector3.RIGHT if absf(init_dir.y) > 0.96 else Vector3.UP
 				p_basis = Basis.looking_at(init_dir, init_up)
-			var yaw_rate: float = 1.65 * float(p.get("steer_yaw", 0.0)) * delta
-			var pitch_rate: float = 1.55 * float(p.get("steer_pitch", 0.0)) * delta
-			p_basis = (p_basis * Basis(Vector3.UP, yaw_rate) * Basis(Vector3.RIGHT, pitch_rate)).orthonormalized()
-			# Keep roll gently level for comfortable FPV steering
-			var fwd_p: Vector3 = (-p_basis.z).normalized()
-			if absf(fwd_p.y) < 0.96:
-				var level_b: Basis = Basis.looking_at(fwd_p, Vector3.UP)
-				p_basis = p_basis.slerp(level_b, clampf(delta * 4.0, 0.0, 1.0))
-			p["basis"] = p_basis
-			var target_spd: float = float(p.get("boost_speed", 340.0)) if bool(p.get("pred_boost", false)) else float(p.get("speed", 235.0))
-			p.velocity = (-p_basis.z).normalized() * target_spd
+			var fuel_rem: float = float(p.get("fuel", 0.0))
+			var boosting_p: bool = bool(p.get("pred_boost", false)) and fuel_rem > 0.0
+			var burn_rate: float = 1.85 if boosting_p else 1.0
+			fuel_rem = maxf(0.0, fuel_rem - burn_rate * delta)
+			p["fuel"] = fuel_rem
+			if fuel_rem > 0.0:
+				var yaw_rate: float = 1.65 * float(p.get("steer_yaw", 0.0)) * delta
+				var pitch_rate: float = 1.55 * float(p.get("steer_pitch", 0.0)) * delta
+				p_basis = (p_basis * Basis(Vector3.UP, yaw_rate) * Basis(Vector3.RIGHT, pitch_rate)).orthonormalized()
+				# Keep roll gently level for comfortable FPV steering
+				var fwd_p: Vector3 = (-p_basis.z).normalized()
+				if absf(fwd_p.y) < 0.96:
+					var level_b: Basis = Basis.looking_at(fwd_p, Vector3.UP)
+					p_basis = p_basis.slerp(level_b, clampf(delta * 4.0, 0.0, 1.0))
+				p["basis"] = p_basis
+				var target_spd: float = float(p.get("boost_speed", 340.0)) if boosting_p else float(p.get("speed", 235.0))
+				p.velocity = (-p_basis.z).normalized() * target_spd
+			else:
+				# Fuel exhausted: engine flameout, heavy gravity drop & nose dives toward the earth
+				p["pred_boost"] = false
+				p.velocity *= pow(0.86, delta)
+				p.velocity.y -= 26.0 * delta
+				if p.velocity.length_squared() > 4.0:
+					var fall_dir: Vector3 = p.velocity.normalized()
+					var fall_up: Vector3 = Vector3.RIGHT if absf(fall_dir.y) > 0.96 else Vector3.UP
+					p_basis = p_basis.slerp(Basis.looking_at(fall_dir, fall_up), clampf(delta * 5.0, 0.0, 1.0))
+				p["basis"] = p_basis
 			var next_pos: Vector3 = p.position + p.velocity * delta
 			var detonate := false
 			var impact_pt: Vector3 = next_pos

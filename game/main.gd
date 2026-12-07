@@ -713,6 +713,9 @@ var wso_designate_point: Vector3 = Vector3.ZERO
 var wso_cockpit_node: Node3D = null
 var tgp_flir_overlay: ColorRect = null
 var _tgp_flir_mat: ShaderMaterial = null
+var _wso_laser_beam: MeshInstance3D = null
+var _wso_laser_spot: MeshInstance3D = null
+var _wso_laser_mat: StandardMaterial3D = null
 var _flir_hot_mat: StandardMaterial3D = null
 var _flir_glow_active: bool = false
 var _wso_pred_pitch: float = 0.0
@@ -6853,6 +6856,7 @@ func _clear_match_entities() -> void:
     wso_designate_active = false
     wso_designate_target_id = 0
     _solo_wso_mode = false
+    _update_wso_laser_beam_visual(false)
     _update_flir_thermal_highlights(false)
     if is_instance_valid(wso_cockpit_node):
         wso_cockpit_node.visible = false
@@ -7363,6 +7367,7 @@ func _return_to_title(message: String) -> void:
     wso_designate_active = false
     wso_designate_target_id = 0
     _solo_wso_mode = false
+    _update_wso_laser_beam_visual(false)
     _update_flir_thermal_highlights(false)
     if is_instance_valid(wso_cockpit_node):
         wso_cockpit_node.visible = false
@@ -7616,6 +7621,9 @@ func _reset_player(state: Dictionary) -> void:
     state.hp = state.get("max_hp", 100.0)
     state.destroyed = false
     state["spawn_invuln"] = 2.5
+    if combat_manager and pid_self > 0:
+        combat_manager.destroy_wso_predator_for_pilot(pid_self)
+        _sync_wso_state_to_clients()
     for pid in players:
         if players[pid] == state:
             if combat_manager and combat_manager.combat_states.has(pid):
@@ -8396,6 +8404,40 @@ func _local_host_id() -> int:
     return local_wso_of if local_wso_of > 0 else local_id
 
 func _ensure_wso_visuals() -> void:
+    if not is_instance_valid(_wso_laser_beam):
+        _wso_laser_mat = StandardMaterial3D.new()
+        _wso_laser_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+        _wso_laser_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+        _wso_laser_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+        _wso_laser_mat.no_depth_test = false
+        _wso_laser_mat.albedo_color = Color(0.85, 1.0, 0.90, 0.85)
+        _wso_laser_mat.emission_enabled = true
+        _wso_laser_mat.emission = Color(0.75, 1.0, 0.85)
+        _wso_laser_mat.emission_energy_multiplier = 3.2
+        var cyl := CylinderMesh.new()
+        cyl.top_radius = 0.08
+        cyl.bottom_radius = 0.14
+        cyl.height = 1.0
+        cyl.radial_segments = 6
+        _wso_laser_beam = MeshInstance3D.new()
+        _wso_laser_beam.name = "WsoLaserBeam"
+        _wso_laser_beam.mesh = cyl
+        _wso_laser_beam.material_override = _wso_laser_mat
+        _wso_laser_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        _wso_laser_beam.visible = false
+        add_child(_wso_laser_beam)
+        var sph := SphereMesh.new()
+        sph.radius = 1.8
+        sph.height = 3.6
+        sph.radial_segments = 10
+        sph.rings = 6
+        _wso_laser_spot = MeshInstance3D.new()
+        _wso_laser_spot.name = "WsoLaserSpot"
+        _wso_laser_spot.mesh = sph
+        _wso_laser_spot.material_override = _wso_laser_mat
+        _wso_laser_spot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        _wso_laser_spot.visible = false
+        add_child(_wso_laser_spot)
     if not is_instance_valid(wso_cockpit_node):
         wso_cockpit_node = WSOCockpitScript.new()
         wso_cockpit_node.name = "LocalWSOCockpit"
@@ -9014,6 +9056,8 @@ func _pack_active_projectiles() -> Array:
             "decoyed": bool(p.get("decoyed", false)),
             "tracking_lost": bool(p.get("tracking_lost", false)),
             "is_cannon": bool(p.get("is_cannon", false)),
+            "fuel": float(p.get("fuel", -1.0)),
+            "fuel_max": float(p.get("fuel_max", 18.0)),
         })
     return out
 
@@ -9680,6 +9724,52 @@ func _crash_camera_position(visual: Dictionary) -> Vector3:
         elevated.y = roof_hit.position.y + 3.0
     return elevated
 
+func _update_wso_laser_beam_visual(active: bool, origin: Vector3 = Vector3.ZERO, aim_dir: Vector3 = Vector3.FORWARD, target_id: int = 0) -> void:
+    if not is_instance_valid(_wso_laser_beam) or not is_instance_valid(_wso_laser_spot):
+        return
+    if not active or wso_flir_mode <= 0:
+        _wso_laser_beam.visible = false
+        _wso_laser_spot.visible = false
+        return
+    var dir_n: Vector3 = aim_dir.normalized() if aim_dir.length_squared() > 0.001 else Vector3.DOWN
+    var end_pt: Vector3 = origin + dir_n * 2400.0
+    if target_id > 0 and visuals.has(target_id) and is_instance_valid(visuals[target_id].get("node")):
+        end_pt = visuals[target_id].node.global_position
+    else:
+        var space := get_world_3d().direct_space_state
+        if space:
+            var q := PhysicsRayQueryParameters3D.create(origin + dir_n * 2.5, origin + dir_n * 3200.0)
+            q.collision_mask = 1
+            var hit := space.intersect_ray(q)
+            if not hit.is_empty():
+                end_pt = hit.position
+    var start_pt: Vector3 = origin + dir_n * 2.0
+    var diff: Vector3 = end_pt - start_pt
+    var dist: float = diff.length()
+    if dist < 2.0:
+        _wso_laser_beam.visible = false
+        _wso_laser_spot.visible = false
+        return
+    var is_nvg: bool = (wso_flir_mode == 2)
+    var pulse: float = 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) * 0.025)
+    if _wso_laser_mat:
+        var col: Color = Color(0.28, 1.0, 0.45, 0.88) if is_nvg else Color(1.0, 0.96, 0.82, 0.90)
+        _wso_laser_mat.albedo_color = col
+        _wso_laser_mat.emission = col
+        _wso_laser_mat.emission_energy_multiplier = 3.5 * pulse
+    var mid: Vector3 = (start_pt + end_pt) * 0.5
+    var up_ref: Vector3 = Vector3.RIGHT if absf(dir_n.y) > 0.96 else Vector3.UP
+    var look_b: Basis = Basis.looking_at(dir_n, up_ref)
+    # CylinderMesh height is along local Y; rotate +90 deg around X so Y aligns along -Z (aim_dir)
+    _wso_laser_beam.global_position = mid
+    _wso_laser_beam.global_basis = look_b * Basis(Vector3.RIGHT, PI * 0.5)
+    _wso_laser_beam.scale = Vector3(1.0, dist, 1.0)
+    _wso_laser_beam.visible = true
+    var spot_sc: float = clampf(dist * 0.0022, 0.7, 3.8) * pulse
+    _wso_laser_spot.global_position = end_pt
+    _wso_laser_spot.scale = Vector3(spot_sc, spot_sc, spot_sc)
+    _wso_laser_spot.visible = true
+
 func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
     var host_id: int = _local_host_id()
     if visuals.has(host_id) and visuals[host_id].get("destroyed", false):
@@ -9699,6 +9789,7 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             # Predator FPV Nose Camera!
             if is_instance_valid(wso_cockpit_node):
                 wso_cockpit_node.visible = false
+            _update_wso_laser_beam_visual(false)
             if is_instance_valid(tgp_flir_overlay):
                 tgp_flir_overlay.visible = true
                 if _tgp_flir_mat:
@@ -9719,6 +9810,7 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             var aim_info: Dictionary = _wso_belly_world_aim(plane)
             if is_instance_valid(wso_cockpit_node):
                 wso_cockpit_node.visible = false
+            _update_wso_laser_beam_visual(false)
             if is_instance_valid(tgp_flir_overlay):
                 tgp_flir_overlay.visible = true
                 if _tgp_flir_mat:
@@ -9731,8 +9823,10 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             camera.fov = lerpf(camera.fov, target_tgp_fov, 1.0 - exp(-14.0 * maxf(delta, 0.001)))
             camera.global_position = aim_info.origin
             camera.global_basis = aim_info.basis
+            _update_wso_laser_beam_visual(wso_designate_active, aim_info.origin, aim_info.dir, wso_designate_target_id)
             return
         else:
+            _update_wso_laser_beam_visual(false)
             _update_flir_thermal_highlights(false)
             if is_instance_valid(tgp_flir_overlay):
                 tgp_flir_overlay.visible = false
@@ -9750,6 +9844,7 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
             camera.global_position = plane.global_position + (wso_cockpit_node.global_basis if is_instance_valid(wso_cockpit_node) else plane.global_basis) * WSOCockpitScript.EYE_LOCAL_OFFSET
             camera.global_basis = cam_basis
             return
+    _update_wso_laser_beam_visual(false)
     _update_flir_thermal_highlights(false)
     if is_instance_valid(wso_cockpit_node):
         wso_cockpit_node.visible = false
@@ -10238,6 +10333,8 @@ func _trigger_catastrophic_crash(state: Dictionary, crash_position: Vector3, nor
                 crashed_id = pid
                 break
     if combat_manager and crashed_id > 0:
+        combat_manager.destroy_wso_predator_for_pilot(crashed_id)
+        _sync_wso_state_to_clients()
         var crash_res: Dictionary = combat_manager.handle_crash_destruction(crashed_id)
         var killer_id: int = int(crash_res.get("killer_id", 0))
         var assist_ids: Array = crash_res.get("assist_ids", [])

@@ -2884,22 +2884,54 @@ func _draw_wso_hud(vp_size: Vector2) -> void:
 		var p_info: Dictionary = ws.get("predator_info", {})
 		var p_vel: Vector3 = p_info.get("velocity", p_info.get("v", Vector3.ZERO))
 		var p_pos: Vector3 = p_info.get("position", p_info.get("p", Vector3.ZERO))
-		var p_rem: float = maxf(0.0, float(p_info.get("max_lifetime", 18.0)) - float(p_info.get("lifetime", 0.0)))
-		var p_col := amb
+		var p_fuel: float = float(p_info.get("fuel", maxf(0.0, float(p_info.get("max_lifetime", 18.0)) - float(p_info.get("lifetime", 0.0)))))
+		var p_fuel_max: float = maxf(0.1, float(p_info.get("fuel_max", 18.0)))
+		var fuel_pct: int = clampi(roundi((p_fuel / p_fuel_max) * 100.0), 0, 100)
+		var fuel_empty: bool = p_fuel <= 0.01
+		var p_col := red if fuel_empty else amb
 		draw_arc(Vector2(cx, cy), 42.0, 0.0, TAU, 32, p_col * Color(1, 1, 1, 0.75), 1.8, true)
 		draw_line(Vector2(cx - 64.0, cy), Vector2(cx - 14.0, cy), p_col, 2.0)
 		draw_line(Vector2(cx + 14.0, cy), Vector2(cx + 64.0, cy), p_col, 2.0)
 		draw_line(Vector2(cx, cy - 64.0), Vector2(cx, cy - 14.0), p_col, 2.0)
 		draw_line(Vector2(cx, cy + 14.0), Vector2(cx, cy + 64.0), p_col, 2.0)
 		draw_circle(Vector2(cx, cy), 3.0, red)
-		var hdr_r := Rect2(Vector2(cx - 190.0, 48.0), Vector2(380.0, 28.0))
-		draw_rect(hdr_r, Color(0.18, 0.06, 0.02, 0.85))
+		var hdr_r := Rect2(Vector2(cx - 230.0, 48.0), Vector2(460.0, 28.0))
+		draw_rect(hdr_r, Color(0.28, 0.04, 0.02, 0.88) if fuel_empty else Color(0.18, 0.06, 0.02, 0.85))
 		draw_rect(hdr_r, p_col, false, 1.5)
-		draw_string(font, hdr_r.position + Vector2(0.0, 19.0), "PREDATOR FPV LINK  ·  SPD %d KM/H  ·  ALT %d M  ·  %.1fs" % [roundi(p_vel.length() * 3.6), roundi(p_pos.y), p_rem], HORIZONTAL_ALIGNMENT_CENTER, hdr_r.size.x, 12, p_col)
+		var fuel_str := "FUEL EMPTY · FLAMEOUT!" if fuel_empty else ("FUEL %d%%" % fuel_pct)
+		draw_string(font, hdr_r.position + Vector2(0.0, 19.0), "PREDATOR FPV  ·  SPD %d KM/H  ·  ALT %d M  ·  %s" % [roundi(p_vel.length() * 3.6), roundi(p_pos.y), fuel_str], HORIZONTAL_ALIGNMENT_CENTER, hdr_r.size.x, 12, p_col)
 		draw_string(font, Vector2(cx - 210.0, vp_size.y - 36.0), "[MOUSE / WASD] STEER  ·  [SHIFT / LMB] BOOST  ·  [T] FLIR  ·  [E / V] EXIT FPV", HORIZONTAL_ALIGNMENT_CENTER, 420.0, 12, cyan)
 		var fpv_team: int = int(ws.get("team", local_visual_ref.get("team", 0)))
-		if fpv_team <= 0 and int(ws.get("pilot_id", 0)) > 0 and visuals_ref.has(int(ws.get("pilot_id", 0))):
-			fpv_team = int(visuals_ref[int(ws.get("pilot_id", 0))].get("team", 0))
+		var fpv_pilot_id: int = int(ws.get("pilot_id", 0))
+		if fpv_team <= 0 and fpv_pilot_id > 0 and visuals_ref.has(fpv_pilot_id):
+			fpv_team = int(visuals_ref[fpv_pilot_id].get("team", 0))
+		# Draw aircraft targeting squares in Predator FPV camera view
+		if is_instance_valid(camera_ref):
+			for vid in visuals_ref:
+				if vid == fpv_pilot_id or vid == local_id:
+					continue
+				var v: Dictionary = visuals_ref[vid]
+				if v.get("destroyed", false):
+					continue
+				var vnode := _valid_node3d(v)
+				if not vnode:
+					continue
+				var is_fpv_ally: bool = (_is_team_mode() and fpv_team > 0 and int(v.get("team", 0)) == fpv_team)
+				var dist_m: float = p_pos.distance_to(vnode.global_position)
+				if dist_m > 5000.0:
+					continue
+				var pr: Dictionary = project_world_to_screen(camera_ref, vnode.global_position, vp_size, 28.0)
+				if pr.is_behind:
+					continue
+				var sp: Vector2 = pr.screen_pos
+				var sq_col: Color = Color("3dff6e") if is_fpv_ally else red
+				var sq_half: float = clampf(16.0 - dist_m * 0.002, 10.0, 16.0)
+				var sq_rect := Rect2(sp - Vector2(sq_half, sq_half), Vector2(sq_half * 2.0, sq_half * 2.0))
+				draw_rect(sq_rect, sq_col, false, 2.0)
+				var dist_lbl := ("%.1f KM" % (dist_m / 1000.0)) if dist_m >= 1000.0 else ("%d M" % roundi(dist_m))
+				var p_lbl: String = str(v.get("pilot_name", "BOGEY"))
+				draw_string(font, sp + Vector2(-60.0, -sq_half - 6.0), p_lbl, HORIZONTAL_ALIGNMENT_CENTER, 120.0, 10, sq_col)
+				draw_string(font, sp + Vector2(-60.0, sq_half + 12.0), dist_lbl, HORIZONTAL_ALIGNMENT_CENTER, 120.0, 10, sq_col)
 		_draw_base_defense_diamonds(p_pos, vp_size, fpv_team)
 		_draw_aaa_warning_overlay(vp_size, 82.0)
 		return
