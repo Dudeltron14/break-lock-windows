@@ -4224,7 +4224,10 @@ func _make_ui() -> void:
     solo_wso_btn.text = "SOLO WSO (AI PILOT)"
     solo_wso_btn.alignment = HORIZONTAL_ALIGNMENT_RIGHT
     solo_wso_btn.custom_minimum_size.y = 38
-    solo_wso_btn.pressed.connect(_start_solo_wso_match)
+    solo_wso_btn.pressed.connect(func():
+        _launch_mode = "solo_wso"
+        _open_map()
+    )
     actions.add_child(solo_wso_btn)
     _flow_label(actions, "HANGAR & TOOLS", 12)
 
@@ -4891,15 +4894,25 @@ func _configure_network_screen_for_mode() -> void:
     if network == null:
         return
     var is_mp: bool = (_launch_mode == "multiplayer")
-    network.get_node("NetworkTitle").text = "3 / 3    MULTIPLAYER HOST OR JOIN" if is_mp else "3 / 3    SINGLEPLAYER MISSION SETUP"
-    network.get_node("NetworkSubtitle").text = "Host on your Tailscale / LAN IPv4 or join an active host." if is_mp else "Configure game mode and AI wingmen/opponents, then launch solo."
+    var is_wso_solo: bool = (_launch_mode == "solo_wso")
+    if is_mp:
+        network.get_node("NetworkTitle").text = "3 / 3    MULTIPLAYER HOST OR JOIN"
+        network.get_node("NetworkSubtitle").text = "Host on your Tailscale / LAN IPv4 or join an active host."
+        network.get_node("HostRace").text = "HOST & FLY"
+    elif is_wso_solo:
+        network.get_node("NetworkTitle").text = "3 / 3    SOLO WSO MISSION SETUP"
+        network.get_node("NetworkSubtitle").text = "Configure game mode and AI wingmen/opponents, then launch in the WSO back seat."
+        network.get_node("HostRace").text = "LAUNCH SOLO WSO"
+    else:
+        network.get_node("NetworkTitle").text = "3 / 3    SINGLEPLAYER MISSION SETUP"
+        network.get_node("NetworkSubtitle").text = "Configure game mode and AI wingmen/opponents, then launch solo."
+        network.get_node("HostRace").text = "LAUNCH SOLO MISSION"
     network.get_node("PortRow").visible = is_mp
     network.get_node("HostBindLabel").visible = is_mp
     network.get_node("HostBind").visible = is_mp
     network.get_node("JoinLabel").visible = is_mp
     network.get_node("ServerAddress").visible = is_mp
     network.get_node("JoinRace").visible = is_mp
-    network.get_node("HostRace").text = "HOST & FLY" if is_mp else "LAUNCH SOLO MISSION"
     if not is_mp and host_bind:
         host_bind.text = "127.0.0.1"
     elif is_mp and host_bind and host_bind.text == "127.0.0.1":
@@ -5226,6 +5239,9 @@ func _gui_host() -> void:
         _update_race_gates_visibility()
     if bot_count_spin:
         bot_count = clampi(int(bot_count_spin.value), 0, MAX_BOTS)
+    if _launch_mode == "solo_wso":
+        _start_solo_wso_match()
+        return
     _host(int(network_port.value), true, bind)
 
 func _gui_join() -> void:
@@ -7191,6 +7207,9 @@ func rpc_request_return_to_lobby() -> void:
     _enter_lobby_from_match()
 
 func _on_post_match_play_again() -> void:
+    if _solo_wso_mode or _launch_mode == "solo_wso":
+        _start_solo_wso_match()
+        return
     if post_match_screen:
         post_match_screen.hide()
     _clear_match_entities()
@@ -7930,14 +7949,14 @@ func _spawn_server_player(id: int, choice: int, team_override: int = -1) -> void
             takeoff_countdown = 3.0
             _takeoff_last_sec = -1
 
-func _setup_bots(count: int, mode: int = 0) -> void:
+func _setup_bots(count: int, mode: int = 0, first_bot_archetype: int = -1) -> void:
     for bid in bot_instances.keys().duplicate():
         _remove_bot(bid)
     
     var spawn_count := clampi(count, 0, MAX_PLAYERS - players.size())
     for i in range(spawn_count):
         var bot_id: int = BOT_ID_BASE + i + 1
-        var arche_type: int = BOT_ARCHETYPES[i % BOT_ARCHETYPES.size()]
+        var arche_type: int = first_bot_archetype if (i == 0 and first_bot_archetype >= 0) else BOT_ARCHETYPES[i % BOT_ARCHETYPES.size()]
         var team: int = 0
         if _is_tdm_mode(mode):
             if players.has(1) and int(players[1].get("team", 0)) == 1:
@@ -8865,8 +8884,8 @@ func _get_pilot_wso_badge() -> Dictionary:
     }
 
 func _start_solo_wso_match() -> void:
-    # Launch straight into Solo WSO mode with an AI Pilot flying an F/A-18F (or selected jet)!
-    _launch_mode = "singleplayer"
+    # Launch Solo WSO mode using the player's chosen map, aircraft, game mode, and AI bot settings
+    _launch_mode = "solo_wso"
     is_multiplayer_session = false
     multiplayer.multiplayer_peer = OfflineMultiplayerPeer.new()
     _ensure_terrain_collision()
@@ -8875,7 +8894,9 @@ func _start_solo_wso_match() -> void:
     match_time = 0.0
     race_time = 0.0
     _match_ended_handled = false
-    active_game_mode = GameMode.URBAN_TDM
+    if mode_select:
+        active_game_mode = mode_select.get_selected_id()
+    _update_race_gates_visibility()
     session_phase = SessionPhase.IN_MATCH
     course_received = true
     local_id = 1
@@ -8886,26 +8907,29 @@ func _start_solo_wso_match() -> void:
         mp_lobby_ui.hide()
     if post_match_screen:
         post_match_screen.hide()
-    var ai_pilot_count: int = maxi(4, bot_count + 1)
-    _setup_bots(ai_pilot_count, active_game_mode)
-    # Seat local player as WSO in the first AI Bot's jet (Team 1)
+    var ai_pilot_count: int = maxi(1, bot_count + 1)
+    var chosen_plane: int = clampi(model_choice, 0, TYPES.size() - 1)
+    _setup_bots(ai_pilot_count, active_game_mode, chosen_plane)
+    _init_attack_defend_objectives()
+    # Seat local player as WSO in the first AI Bot's jet (flying the player's chosen aircraft)
     var ai_pilot_id: int = BOT_ID_BASE + 1
     if players.has(ai_pilot_id):
-        players[ai_pilot_id]["team"] = 1
+        var wso_team: int = 1 if _is_tdm_mode() else 0
+        players[ai_pilot_id]["team"] = wso_team
         if combat_manager and combat_manager.combat_states.has(ai_pilot_id):
-            combat_manager.combat_states[ai_pilot_id]["team"] = 1
+            combat_manager.combat_states[ai_pilot_id]["team"] = wso_team
         wso_crews[local_id] = ai_pilot_id
         local_wso_of = ai_pilot_id
         wso_tgp_view = false
         if combat_manager:
-            combat_manager.register_wso(local_id, ai_pilot_id, 1)
+            combat_manager.register_wso(local_id, ai_pilot_id, wso_team)
     for pid in players:
         if not visuals.has(pid):
-            _make_plane_visual(pid, int(players[pid].get("type", 1)))
-    _begin_local_match_tracking(1)
+            _make_plane_visual(pid, int(players[pid].get("type", chosen_plane)))
+    _begin_local_match_tracking(chosen_plane)
     Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
     previous_mouse_mode = Input.MOUSE_MODE_CAPTURED
-    _show_hud_toast("SOLO WSO ACTIVE  ·  [V] BELLY TGP  [T] FLIR  [X] WSO FLARES  [B] FLY SOLO")
+    _show_hud_toast("SOLO WSO ACTIVE (%s)  ·  [V] BELLY TGP  [T] FLIR  [X] WSO FLARES  [B] FLY SOLO" % TYPES[chosen_plane])
 
 func _server_apply_wso_input(wso_id: int, g_yaw: float, g_pitch: float, wpn_slot: int, fire_edge: bool, flare_edge: bool, des_active: bool, des_tid: int, des_pt: Vector3) -> void:
     if not multiplayer.is_server() or not wso_crews.has(wso_id) or not combat_manager:
