@@ -2091,6 +2091,8 @@ func update_projectiles(delta: float, space_state: PhysicsDirectSpaceState3D, al
 					var component: int = direct.get("component", -1)
 					if component >= 0:
 						closest_pt = Vector3(p.prev_position).lerp(missile_end, direct.t)
+					elif realism_mode and all_players.has(victim):
+						component = _nearest_component_world(victim, all_players[victim], closest_pt)
 					var dmg_res: Dictionary = apply_damage(victim, p.damage, all_players, p.owner_id, component)
 					var sw_lbl := "WSO A2A Pod" if p.type == ProjectileType.WSO_A2A_MISSILE else ("WSO Laser AGM" if p.type == ProjectileType.LASER_AGM else ("Radar Missile" if is_radar_m else "Missile"))
 					events.append({"event": "missile_hit", "pos": closest_pt, "owner_id": p.owner_id, "target_id": victim, "component": component, "damage": dmg_res.actual_damage, "killed": bool(dmg_res.get("killed", false)), "killer_id": int(dmg_res.get("killer_id", 0)), "assist_ids": dmg_res.get("assist_ids", []), "weapon_name": sw_lbl})
@@ -2253,6 +2255,8 @@ func update_projectiles(delta: float, space_state: PhysicsDirectSpaceState3D, al
 					rocket_component = contact.component
 					plane_impact_pos = Vector3(p.prev_position).lerp(impact_pos, contact.t)
 			if hit_player_id > 0:
+				if rocket_component < 0 and realism_mode and all_players.has(hit_player_id):
+					rocket_component = _nearest_component_world(hit_player_id, all_players[hit_player_id], plane_impact_pos)
 				var dmg_res := apply_damage(hit_player_id, p.direct_damage, all_players, p.owner_id, rocket_component)
 				var splash_hits := compute_splash_damage(plane_impact_pos, p.splash_inner, p.splash_outer, p.splash_damage, all_players, p.owner_id, hit_player_id if realism_mode else 0)
 				events.append({"event": "rocket_impact", "pos": plane_impact_pos, "owner_id": p.owner_id, "hit_player_id": hit_player_id, "component": rocket_component, "splash": splash_hits, "killed": bool(dmg_res.get("killed", false)), "killer_id": int(dmg_res.get("killer_id", 0)), "assist_ids": dmg_res.get("assist_ids", []), "weapon_name": "Rocket"})

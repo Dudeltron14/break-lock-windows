@@ -2576,7 +2576,8 @@ func _update_airfield_aaa_turrets(delta: float) -> void:
                 if is_srv:
                     _notify_aaa_fire(best_id, flak_pt, flak_hit)
                     if flak_hit and combat_manager and players.has(best_id):
-                        var dmg_res: Dictionary = combat_manager.apply_damage(best_id, 4.0, players, 0)
+                        var flak_comp: int = combat_manager._nearest_component_world(best_id, players[best_id], flak_pt) if _is_realism_mode() else -1
+                        var dmg_res: Dictionary = combat_manager.apply_damage(best_id, 4.0, players, 0, flak_comp)
                         if bool(dmg_res.get("killed", false)):
                             _crash_explosion(best_pos, 1.0)
                             if _is_net_peer():
@@ -3411,7 +3412,8 @@ func _update_sam_batteries(delta: float) -> void:
                     hit = true
                     exp_scale = 0.9
                     if combat_manager and players.has(tid):
-                        var d_res: Dictionary = combat_manager.apply_damage(tid, 32.0, players, 0)
+                        var sam_comp: int = combat_manager._nearest_component_world(tid, players[tid], pos) if _is_realism_mode() else -1
+                        var d_res: Dictionary = combat_manager.apply_damage(tid, 32.0, players, 0, sam_comp)
                         if bool(d_res.get("killed", false)):
                             _record_kill_feed(0, tid, "SAM Battery", [])
             if hit or hit_terrain or pos.y <= sea_y:
