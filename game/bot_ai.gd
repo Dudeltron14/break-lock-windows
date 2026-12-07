@@ -962,15 +962,21 @@ func update(
 	var main_node: Node3D = main_ref.get_ref() as Node3D if main_ref else null
 	var cs_self: Dictionary = combat_manager.get_state(bot_id) if combat_manager else {}
 
-	# Return to base for low stores or serious component damage.
+	# Solo WSO AI-pilot directives (F1=orbit, F2=attack_ground, F3=engage_air, F4=rtb)
+	var wso_dir: String = str(p.get("wso_directive", ""))
+	if wso_dir == "rtb" and main_node and main_node.has_method("_is_tdm_mode") and main_node._is_tdm_mode():
+		rtb_active = true
+
+	# Return to base for low stores or serious component damage (only RTB for missiles/ammo in Realism TDM; Arcade refills automatically).
 	if main_node and main_node.has_method("_is_tdm_mode") and main_node._is_tdm_mode() and combat_manager and not cs_self.is_empty():
-		var low_missiles: bool = int(cs_self.get("missile_charges", 2)) <= 0
-		var low_flares: bool = combat_manager.realism_mode and int(cs_self.get("flare_charges", 4)) <= 1
-		var low_ammo: bool = combat_manager.realism_mode and (int(cs_self.get("mag_ammo", 100)) + int(cs_self.get("reserve_ammo", 400))) <= 15
-		var damaged: bool = combat_manager.has_serious_component_damage(bot_id)
+		var is_rlm_rtb: bool = combat_manager.realism_mode
+		var low_missiles: bool = is_rlm_rtb and int(cs_self.get("missile_charges", 2)) <= 0
+		var low_flares: bool = is_rlm_rtb and int(cs_self.get("flare_charges", 4)) <= 1
+		var low_ammo: bool = is_rlm_rtb and (int(cs_self.get("mag_ammo", 100)) + int(cs_self.get("reserve_ammo", 400))) <= 15
+		var damaged: bool = is_rlm_rtb and combat_manager.has_serious_component_damage(bot_id)
 		if not rtb_active and not bot_on_ground and takeoff_climb_timer <= 0.0 and (low_missiles or low_flares or low_ammo or damaged):
 			rtb_active = true
-		elif rtb_active and not combat_manager.needs_rearm_or_repair(bot_id):
+		elif rtb_active and wso_dir != "rtb" and (not is_rlm_rtb or not combat_manager.needs_rearm_or_repair(bot_id)):
 			rtb_active = false
 			rtb_final = false
 			rtb_go_around = false
@@ -1116,7 +1122,13 @@ func update(
 	
 	# Attack / Defend mode: Attacker bots strike ground objectives; Defender bots guard them
 	var ad_override := false
-	if mode == GameMode.ATTACK_DEFEND and main_ref and main_ref.get_ref():
+	if wso_dir == "orbit" and not bot_on_ground and not rtb_active:
+		# Smooth high-altitude orbit (~440m) with full flare evasion & whisker terrain avoidance intact
+		var orb_ang: float = float(Time.get_ticks_msec()) * 0.00028
+		var orb_pt := Vector3(cos(orb_ang) * 780.0, maxf(bot_pos.y, 440.0), sin(orb_ang) * 780.0)
+		goal_dir = (orb_pt - bot_pos).normalized()
+		ad_override = true
+	if not ad_override and mode == GameMode.ATTACK_DEFEND and main_ref and main_ref.get_ref():
 		var main_ad = main_ref.get_ref()
 		var ad_targets: Dictionary = main_ad.get("attack_defend_targets") if main_ad else {}
 		if not ad_targets.is_empty():
@@ -1139,9 +1151,9 @@ func update(
 				centroid /= float(alive_cnt)
 				if team == 2:
 					patrol_center = centroid
-				elif team == 1 and not best_obj.is_empty():
+				elif team == 1 and not best_obj.is_empty() and wso_dir != "engage_air":
 					var near_enemy_dist := INF
-					if target_id > 0 and all_players.has(target_id):
+					if wso_dir != "attack_ground" and target_id > 0 and all_players.has(target_id):
 						var etp: Dictionary = all_players[target_id]
 						if not etp.get("destroyed", false):
 							var epos: Vector3 = etp.node.global_position if (etp.has("node") and is_instance_valid(etp.node)) else etp.get("p", Vector3.ZERO)

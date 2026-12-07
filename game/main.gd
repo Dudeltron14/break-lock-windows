@@ -581,9 +581,15 @@ var scoreboard_panel: PanelContainer
 var scoreboard_label: Label
 var scoreboard_visible: bool = false
 const MATCH_DURATION: float = 900.0 # 15 minutes match duration
+const REALISM_TEAM_TICKETS: int = 16
+const FFA_SCORE_CAP: int = 2500
+const TDM_POINT_CAP: int = 35
 const ATTACK_DEFEND_DURATION: float = 600.0 # 10 minutes for Attack / Defend
 const ATTACK_DEFEND_TICKETS: int = 20 # Attacker respawn ticket pool
 var match_time: float = 0.0
+var realism_tickets: Dictionary = {1: REALISM_TEAM_TICKETS, 2: REALISM_TEAM_TICKETS}
+var tdm_bonus_points: Dictionary = {1: 0, 2: 0}
+var _match_point_announced: bool = false
 var attacker_tickets: int = ATTACK_DEFEND_TICKETS
 var attack_defend_targets: Dictionary = {} # id -> {id, kind, team, pos, hp, max_hp, points, destroyed, footprint, node}
 var attack_defend_objectives_alive: int = 0
@@ -1268,19 +1274,39 @@ func _input(event: InputEvent) -> void:
             get_viewport().set_input_as_handled()
             return
         elif event.keycode == KEY_F1:
-            _send_inmatch_chat("NEED COVER!", true)
+            if _solo_wso_mode and local_wso_of > 0 and players.has(local_wso_of):
+                players[local_wso_of]["wso_directive"] = "orbit"
+                _show_hud_toast("AI PILOT DIRECTIVE: ORBIT TARGET ZONE (TGP STABLE)")
+                if flight_audio: flight_audio.play_radio_squelch()
+            else:
+                _send_inmatch_chat("NEED COVER!", true)
             get_viewport().set_input_as_handled()
             return
         elif event.keycode == KEY_F2:
-            _send_inmatch_chat("ATTACKING TARGET!", true)
+            if _solo_wso_mode and local_wso_of > 0 and players.has(local_wso_of):
+                players[local_wso_of]["wso_directive"] = "attack_ground"
+                _show_hud_toast("AI PILOT DIRECTIVE: ATTACK GROUND OBJECTIVES")
+                if flight_audio: flight_audio.play_radio_squelch()
+            else:
+                _send_inmatch_chat("ATTACKING TARGET!", true)
             get_viewport().set_input_as_handled()
             return
         elif event.keycode == KEY_F3:
-            _send_inmatch_chat("RTB / REARMING!", true)
+            if _solo_wso_mode and local_wso_of > 0 and players.has(local_wso_of):
+                players[local_wso_of]["wso_directive"] = "engage_air"
+                _show_hud_toast("AI PILOT DIRECTIVE: ENGAGE AIR THREATS")
+                if flight_audio: flight_audio.play_radio_squelch()
+            else:
+                _send_inmatch_chat("RTB / REARMING!", true)
             get_viewport().set_input_as_handled()
             return
         elif event.keycode == KEY_F4:
-            _send_inmatch_chat("ROGER / COPY!", true)
+            if _solo_wso_mode and local_wso_of > 0 and players.has(local_wso_of):
+                players[local_wso_of]["wso_directive"] = "rtb"
+                _show_hud_toast("AI PILOT DIRECTIVE: RTB FOR REARM & REPAIR")
+                if flight_audio: flight_audio.play_radio_squelch()
+            else:
+                _send_inmatch_chat("ROGER / COPY!", true)
             get_viewport().set_input_as_handled()
             return
         elif event.keycode == KEY_H and combat_hud:
@@ -2565,6 +2591,8 @@ func get_enemy_base_defenses(my_team: int, viewer_pos: Vector3 = Vector3.INF) ->
         return out
     var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if (viewer_pos.is_finite() and get_world_3d() != null) else null
     for tur in _airfield_aaa_turrets:
+        if not str(tur.get("ad_obj_id", "")).is_empty():
+            continue
         if int(tur.get("team", 0)) != my_team and not bool(tur.get("destroyed", false)):
             var los_ok: bool = _has_terrain_los(viewer_pos, Vector3(tur.pos) + Vector3.UP * 3.0, space) if space != null else true
             out.append({
@@ -2576,6 +2604,8 @@ func get_enemy_base_defenses(my_team: int, viewer_pos: Vector3 = Vector3.INF) ->
                 "los": los_ok,
             })
     for bat in _sam_batteries:
+        if not str(bat.get("ad_obj_id", "")).is_empty():
+            continue
         if int(bat.get("team", 0)) != my_team and not bool(bat.get("destroyed", false)):
             var los_sam: bool = _has_terrain_los(viewer_pos, Vector3(bat.pos) + Vector3.UP * 3.5, space) if space != null else true
             out.append({
@@ -2657,7 +2687,7 @@ func _damage_base_defenses_in_radius(impact_pos: Vector3, inner_r: float, outer_
         var pad: float = float(grp.pad)
         for idx in range(arr.size()):
             var d: Dictionary = arr[idx]
-            if bool(d.get("destroyed", false)):
+            if bool(d.get("destroyed", false)) or not str(d.get("ad_obj_id", "")).is_empty():
                 continue
             if attacker_team > 0 and int(d.get("team", 0)) == attacker_team:
                 continue
@@ -2681,6 +2711,12 @@ func _damage_base_defenses_in_radius(impact_pos: Vector3, inner_r: float, outer_
                 if is_enet_srv:
                     _rpc_base_defense_state.rpc(kind, idx, 0.0, true)
                 _record_kill_feed(attacker_id, int(grp.victim_id), weapon_name, [])
+                if attacker_id > 0 and players.has(attacker_id):
+                    players[attacker_id]["ground_score"] = int(players[attacker_id].get("ground_score", 0)) + int(grp.pts)
+                elif attacker_id > 0 and combat_manager and combat_manager.wso_states.has(attacker_id):
+                    combat_manager.wso_states[attacker_id]["score"] = int(combat_manager.wso_states[attacker_id].get("score", 0)) + int(grp.pts)
+                if _is_realism_mode() and kind == "sam" and int(d.get("team", 0)) > 0:
+                    _bleed_realism_tickets(int(d.get("team", 0)), 1, "SAM BATTERY DESTROYED (-1 TICKET)")
                 if attacker_id == local_id and combat_hud:
                     combat_hud.push_score_popup("+%d %s" % [int(grp.pts), grp.label], Color("ffae42"), 2.2)
             elif is_enet_srv:
@@ -2823,6 +2859,19 @@ func _damage_tanker(idx: int, dmg: float, attacker_id: int, weapon_name: String)
         var killer_name: String = _get_pilot_name(attacker_id) if attacker_id > 0 else "Combat"
         var kf_msg: String = "%s shot down %s AWACS TANKER (%s)!" % [killer_name, ("BLUE" if tk_team == 1 else "RED") if tk_team > 0 else "", weapon_name]
         _send_hud_toast(0, kf_msg)
+        if attacker_id > 0 and players.has(attacker_id):
+            players[attacker_id]["ground_score"] = int(players[attacker_id].get("ground_score", 0)) + 200
+        elif attacker_id > 0 and combat_manager and combat_manager.wso_states.has(attacker_id):
+            combat_manager.wso_states[attacker_id]["score"] = int(combat_manager.wso_states[attacker_id].get("score", 0)) + 200
+        if _is_realism_mode() and tk_team > 0:
+            _bleed_realism_tickets(tk_team, 2, "AWACS TANKER DOWN (-2 TICKETS)")
+        elif active_game_mode == GameMode.URBAN_TDM and tk_team > 0:
+            var win_att_t: int = 2 if tk_team == 1 else 1
+            tdm_bonus_points[win_att_t] = int(tdm_bonus_points.get(win_att_t, 0)) + 3
+            if _is_net_peer() and multiplayer.is_server():
+                _rpc_sync_tdm_bonus_points.rpc(int(tdm_bonus_points.get(1, 0)), int(tdm_bonus_points.get(2, 0)))
+            _trigger_team_radar_jam(tk_team, 30.0)
+            _check_match_point_and_caps()
         if attacker_id == local_id and combat_hud:
             combat_hud.push_score_popup("+200 TANKER DESTROYED", Color("ffcf40"))
     if _is_net_peer() and multiplayer.is_server():
@@ -3434,6 +3483,33 @@ func _init_attack_defend_objectives() -> void:
             "destroyed": false,
             "node": gt.get("node"),
         }
+        # Wire active SEAD defenses directly onto SAM Site & Naval Frigate objectives!
+        var obj_kind: String = str(gt.get("kind", ""))
+        var obj_pos: Vector3 = gt.get("pos", Vector3.ZERO)
+        if obj_kind == "sam_site":
+            _sam_batteries.append({
+                "team": 2,
+                "pos": obj_pos + Vector3(0.0, 5.0, 0.0),
+                "fire_cd": randf_range(3.0, 6.0),
+                "ammo": 4,
+                "reload_cd": 0.0,
+                "hp": max_hp,
+                "max_hp": max_hp,
+                "destroyed": false,
+                "node": null,
+                "ad_obj_id": tid,
+            })
+        elif obj_kind == "naval_frigate":
+            _airfield_aaa_turrets.append({
+                "team": 2,
+                "pos": obj_pos + Vector3(0.0, 8.0, 0.0),
+                "fire_cd": randf_range(1.2, 2.4),
+                "hp": max_hp,
+                "max_hp": max_hp,
+                "destroyed": false,
+                "node": null,
+                "ad_obj_id": tid,
+            })
     attack_defend_objectives_total = attack_defend_targets.size()
     attack_defend_objectives_alive = attack_defend_objectives_total
     _broadcast_attack_defend_state()
@@ -3530,6 +3606,13 @@ func _damage_ground_targets_in_radius(impact_pos: Vector3, inner_r: float, outer
             _notify_hit_confirm(attacker_id, true, destroyed_now)
         if destroyed_now:
             t.destroyed = true
+            # Silence any active SAM / CIWS defense linked to this objective!
+            for sb in _sam_batteries:
+                if str(sb.get("ad_obj_id", "")) == tid:
+                    sb["destroyed"] = true
+            for at in _airfield_aaa_turrets:
+                if str(at.get("ad_obj_id", "")) == tid:
+                    at["destroyed"] = true
             attack_defend_objectives_alive = maxi(0, attack_defend_objectives_alive - 1)
             _apply_ground_target_visual(t.get("node"), str(t.kind), true)
             _crash_explosion(t_pos + Vector3(0.0, 4.0, 0.0), 5.5)
@@ -3552,10 +3635,13 @@ func _damage_ground_targets_in_radius(impact_pos: Vector3, inner_r: float, outer
             _finish_attack_defend(1, "ALL OBJECTIVES DESTROYED — ATTACKERS WIN!")
     return hit_any
 
-func _on_attacker_destroyed_ticket(victim_id: int) -> void:
+func _on_attacker_destroyed_ticket(victim_id: int, killer_id: int = 0) -> void:
     if not _is_attack_defend_mode() or winner_id > 0:
         return
     if not players.has(victim_id) or int(players[victim_id].get("team", 0)) != 1:
+        return
+    # Do not penalize the human Attacker's ticket pool when an AI bot self-crashes into terrain/water
+    if bool(players[victim_id].get("is_bot", false)) and killer_id <= 0:
         return
     attacker_tickets = maxi(0, attacker_tickets - 1)
     _broadcast_attack_defend_state()
@@ -4976,6 +5062,7 @@ func _make_ui() -> void:
     mp_host_mode_select.name = "HostGameMode"
     mp_host_mode_select.add_item("URBAN FFA (Free For All)", GameMode.URBAN_FFA)
     mp_host_mode_select.add_item("URBAN TDM (Team Deathmatch)", GameMode.URBAN_TDM)
+    mp_host_mode_select.add_item("GATE RACE (3-Lap Aerial Course)", GameMode.GATE_RACE)
     mp_host_mode_select.add_item("REALISM TDM (Ammo, Reload & Airfield Rearm)", GameMode.REALISM_TDM)
     mp_host_mode_select.add_item("ATTACK / DEFEND (Destroy Objectives)", GameMode.ATTACK_DEFEND)
     mp_host_mode_select.selected = 0
@@ -5091,6 +5178,7 @@ func _make_ui() -> void:
     mode_select.name = "GameMode"
     mode_select.add_item("URBAN FFA (Free For All)", GameMode.URBAN_FFA)
     mode_select.add_item("URBAN TDM (Team Deathmatch)", GameMode.URBAN_TDM)
+    mode_select.add_item("GATE RACE (3-Lap Aerial Course)", GameMode.GATE_RACE)
     mode_select.add_item("REALISM TDM (Ammo, Reload & Airfield Rearm)", GameMode.REALISM_TDM)
     mode_select.add_item("ATTACK / DEFEND (Destroy Objectives)", GameMode.ATTACK_DEFEND)
     mode_select.selected = 0
@@ -7938,6 +8026,12 @@ func _clear_match_entities() -> void:
             visual.node.queue_free()
     visuals.clear()
     _team_runway_slots = {1: 0, 2: 0}
+    realism_tickets = {1: REALISM_TEAM_TICKETS, 2: REALISM_TEAM_TICKETS}
+    tdm_bonus_points = {1: 0, 2: 0}
+    _match_point_announced = false
+    if combat_hud:
+        combat_hud.realism_tickets = realism_tickets.duplicate()
+        combat_hud.radar_jammed_until = -10.0
     _rebuild_airfield_aaa_turrets()
     _rebuild_sam_batteries()
     if combat_hud:
@@ -8228,6 +8322,10 @@ func rpc_match_started(mode_idx: int, map_id: String) -> void:
     active_map_id = map_id
     winner_id = 0
     match_time = 0.0
+    realism_tickets = {1: REALISM_TEAM_TICKETS, 2: REALISM_TEAM_TICKETS}
+    tdm_bonus_points = {1: 0, 2: 0}
+    if combat_hud:
+        combat_hud.reset_match_overlays()
     session_phase = SessionPhase.IN_MATCH
     local_spectating = (int(lobby_peers.get(local_id, {}).get("wso_of", 0)) == -1)
     _spectate_target_id = 0
@@ -8307,9 +8405,18 @@ func _handle_local_match_ended(win_id: int, entries: Array, win_team: int) -> vo
         flight_audio.play_match_stinger(won)
 
     var team_scores_out: Dictionary = {}
-    if _is_tdm_mode():
-        var t1_k := 0
-        var t2_k := 0
+    var score_banner_out := ""
+    if _is_attack_defend_mode():
+        var total_obj := attack_defend_objectives_total if attack_defend_objectives_total > 0 else attack_defend_targets.size()
+        var dead_obj := maxi(0, total_obj - attack_defend_objectives_alive)
+        var ad_w := "ATTACKERS WIN" if win_team == 1 else ("DEFENDERS WIN" if win_team == 2 else "")
+        score_banner_out = "OBJECTIVES %d/%d DESTROYED  ·  %d TICKETS LEFT%s" % [dead_obj, total_obj, attacker_tickets, ("  ·  " + ad_w) if not ad_w.is_empty() else ""]
+    elif _is_realism_mode():
+        var r_w := "  ·  BLUE WINS" if win_team == 1 else ("  ·  RED WINS" if win_team == 2 else "")
+        score_banner_out = "BLUE %d TICKETS  —  %d TICKETS RED%s" % [int(realism_tickets.get(1, 0)), int(realism_tickets.get(2, 0)), r_w]
+    elif _is_tdm_mode():
+        var t1_k := int(tdm_bonus_points.get(1, 0))
+        var t2_k := int(tdm_bonus_points.get(2, 0))
         for e_sc in entries:
             var et: int = int(e_sc.get("team", 0))
             if et == 1:
@@ -8329,6 +8436,7 @@ func _handle_local_match_ended(win_id: int, entries: Array, win_team: int) -> vo
         "local_id": local_id,
         "entries": entries,
         "team_scores": team_scores_out,
+        "score_banner": score_banner_out,
         "placement": maxi(1, local_placement),
         "total_pilots": maxi(1, entries.size()),
         "kills": kills,
@@ -8371,6 +8479,12 @@ func _host(port: int, flying: bool, bind_ip: String = "*") -> void:
     is_multiplayer_session = false
     session_phase = SessionPhase.IN_MATCH
     _team_runway_slots = {1: 0, 2: 0}
+    realism_tickets = {1: REALISM_TEAM_TICKETS, 2: REALISM_TEAM_TICKETS}
+    tdm_bonus_points = {1: 0, 2: 0}
+    _match_point_announced = false
+    if combat_hud:
+        combat_hud.realism_tickets = realism_tickets.duplicate()
+        combat_hud.radar_jammed_until = -10.0
     if flying:
         _dismiss_title()
         local_id = 1
@@ -8529,6 +8643,12 @@ func _return_to_title(message: String) -> void:
         visual.node.queue_free()
     visuals.clear()
     _team_runway_slots = {1: 0, 2: 0}
+    realism_tickets = {1: REALISM_TEAM_TICKETS, 2: REALISM_TEAM_TICKETS}
+    tdm_bonus_points = {1: 0, 2: 0}
+    _match_point_announced = false
+    if combat_hud:
+        combat_hud.realism_tickets = realism_tickets.duplicate()
+        combat_hud.radar_jammed_until = -10.0
     _rebuild_airfield_aaa_turrets()
     _rebuild_sam_batteries()
     if combat_hud:
@@ -8693,10 +8813,14 @@ func course_loaded() -> void:
     # Join-in-progress or direct non-lobby join: spawn immediately into active match
     pending_planes.erase(id)
     _spawn_server_player(id, choice)
-    if _is_attack_defend_mode() and _is_net_peer():
-        rpc_sync_attack_defend.rpc_id(id, attacker_tickets, _pack_attack_defend_state())
     if is_multiplayer_session and _is_net_peer():
         rpc_match_started.rpc_id(id, active_game_mode, active_map_id)
+    if _is_attack_defend_mode() and _is_net_peer():
+        rpc_sync_attack_defend.rpc_id(id, attacker_tickets, _pack_attack_defend_state())
+    if _is_realism_mode() and _is_net_peer():
+        _rpc_sync_realism_tickets.rpc_id(id, int(realism_tickets.get(1, REALISM_TEAM_TICKETS)), int(realism_tickets.get(2, REALISM_TEAM_TICKETS)))
+    if active_game_mode == GameMode.URBAN_TDM and _is_net_peer():
+        _rpc_sync_tdm_bonus_points.rpc_id(id, int(tdm_bonus_points.get(1, 0)), int(tdm_bonus_points.get(2, 0)))
     print("RACER_READY %d %s" % [id, TYPES[choice]])
 
 func _spawn_slot_position(slot: int, exclude_id: int = -1) -> Vector3:
@@ -8761,11 +8885,20 @@ func _reset_player(state: Dictionary) -> void:
         _apply_server_plane_swap(pid_self, state, pending_t)
     var node: Node3D = state.node
     var placed_on_runway := false
-    if _is_tdm_mode():
+    if _is_realism_mode() or _is_attack_defend_mode():
         placed_on_runway = _place_on_team_runway(state, pid_self, int(state.get("team", 1)))
     if not placed_on_runway:
-        node.position = _spawn_slot_position(state.slot, int(state.get("id", -1)))
-        node.look_at(Vector3(0, node.position.y, 0), Vector3.UP)
+        if active_game_mode == GameMode.GATE_RACE and not gates.is_empty() and (int(state.get("gate", 0)) > 0 or int(state.get("lap", 0)) > 0):
+            var next_g_idx: int = clampi(int(state.get("gate", 0)), 0, gates.size() - 1)
+            var prev_g_idx: int = posmod(next_g_idx - 1, gates.size())
+            var g_prev: Vector3 = gates[prev_g_idx]
+            var g_next: Vector3 = gates[next_g_idx]
+            var g_dir: Vector3 = (g_next - g_prev).normalized() if g_prev.distance_squared_to(g_next) > 1.0 else Vector3.FORWARD
+            node.position = g_prev - g_dir * 45.0
+            node.look_at(g_next, Vector3.UP)
+        else:
+            node.position = _spawn_slot_position(state.slot, int(state.get("id", -1)))
+            node.look_at(Vector3(0, node.position.y, 0), Vector3.UP)
         state.speed = FLIGHT[state.type].cruise
         state.velocity = -node.basis.z * state.speed
         if pid_self == local_id:
@@ -8937,7 +9070,13 @@ func _record_kill_feed(killer_id: int, victim_id: int, weapon_name: String, assi
     if _is_net_peer() and multiplayer.is_server():
         rpc_add_kill_feed.rpc(killer_id, victim_id, weapon_name, assist_ids)
     if multiplayer.is_server() and _is_attack_defend_mode() and victim_id > 0:
-        _on_attacker_destroyed_ticket(victim_id)
+        _on_attacker_destroyed_ticket(victim_id, killer_id)
+    if multiplayer.is_server() and victim_id > 0:
+        if _is_realism_mode() and players.has(victim_id):
+            var v_team: int = int(players[victim_id].get("team", 0))
+            if v_team in [1, 2]:
+                _bleed_realism_tickets(v_team, 1)
+        _check_match_point_and_caps()
 
 @rpc("authority", "call_remote", "reliable")
 func rpc_add_kill_feed(killer_id: int, victim_id: int, weapon_name: String, assist_ids: Array = []) -> void:
@@ -9104,6 +9243,84 @@ func _local_add_kill_feed(killer_id: int, victim_id: int, weapon_name: String, a
     tween.tween_property(row, "modulate:a", 0.0, 1.0)
     tween.tween_callback(row.queue_free)
 
+func _bleed_realism_tickets(victim_team: int, amount: int, reason: String = "") -> void:
+    if not multiplayer.is_server() or not _is_realism_mode() or winner_id > 0:
+        return
+    if victim_team != 1 and victim_team != 2:
+        return
+    var prev_t: int = int(realism_tickets.get(victim_team, REALISM_TEAM_TICKETS))
+    var next_t: int = maxi(0, prev_t - amount)
+    realism_tickets[victim_team] = next_t
+    if combat_hud:
+        combat_hud.realism_tickets = realism_tickets.duplicate()
+    if _is_net_peer():
+        _rpc_sync_realism_tickets.rpc(int(realism_tickets.get(1, 0)), int(realism_tickets.get(2, 0)))
+    if not reason.is_empty():
+        _send_hud_toast(0, "%s TEAM: %s" % ["BLUE" if victim_team == 1 else "RED", reason])
+    if next_t > 0 and next_t <= 3 and prev_t > 3:
+        _send_hud_toast(0, "MATCH POINT — %s TEAM DOWN TO %d TICKETS!" % ["BLUE" if victim_team == 1 else "RED", next_t])
+    if next_t <= 0:
+        var win_t: int = 2 if victim_team == 1 else 1
+        var data := get_scoreboard_data()
+        winner_id = int(data.entries[0].id) if not data.entries.is_empty() else 1
+        _send_hud_toast(0, "%s TEAM WINS — ENEMY OUT OF REINFORCEMENTS!" % ("BLUE" if win_t == 1 else "RED"))
+        _broadcast_match_ended(winner_id, data.entries, win_t)
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_sync_realism_tickets(t1: int, t2: int) -> void:
+    realism_tickets = {1: t1, 2: t2}
+    if combat_hud:
+        combat_hud.realism_tickets = realism_tickets.duplicate()
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_sync_tdm_bonus_points(b1: int, b2: int) -> void:
+    tdm_bonus_points = {1: b1, 2: b2}
+
+func _trigger_team_radar_jam(victim_team: int, dur: float = 30.0) -> void:
+    if not multiplayer.is_server():
+        return
+    var host_pid: int = _local_host_id()
+    var loc_team: int = int(players.get(host_pid, visuals.get(host_pid, {})).get("team", 0))
+    if local_id > 0 and loc_team == victim_team and combat_hud:
+        combat_hud.radar_jammed_until = combat_hud.time_elapsed + dur
+    if _is_net_peer():
+        _rpc_team_radar_jam.rpc(victim_team, dur)
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_team_radar_jam(victim_team: int, dur: float) -> void:
+    var host_pid: int = _local_host_id()
+    var loc_team: int = int(visuals.get(host_pid, {}).get("team", 0))
+    if local_id > 0 and loc_team == victim_team and combat_hud:
+        combat_hud.radar_jammed_until = combat_hud.time_elapsed + dur
+
+func _check_match_point_and_caps() -> void:
+    if not multiplayer.is_server() or winner_id > 0 or session_phase != SessionPhase.IN_MATCH:
+        return
+    if active_game_mode == GameMode.URBAN_FFA:
+        var data := get_scoreboard_data()
+        if data.entries.is_empty():
+            return
+        var top: Dictionary = data.entries[0]
+        var top_score: int = int(top.get("score", 0))
+        if top_score >= FFA_SCORE_CAP:
+            winner_id = int(top.id)
+            _broadcast_match_ended(winner_id, data.entries, 0)
+        elif not _match_point_announced and top_score >= FFA_SCORE_CAP - 300:
+            _match_point_announced = true
+            _send_hud_toast(0, "MATCH POINT — %s AT %d / %d PTS!" % [str(top.name).to_upper(), top_score, FFA_SCORE_CAP])
+    elif active_game_mode == GameMode.URBAN_TDM:
+        var data := get_scoreboard_data()
+        var s1: int = int(data.get("team_1_score", 0))
+        var s2: int = int(data.get("team_2_score", 0))
+        if s1 >= TDM_POINT_CAP or s2 >= TDM_POINT_CAP:
+            var wt: int = 1 if s1 >= s2 else 2
+            winner_id = int(data.entries[0].id) if not data.entries.is_empty() else 1
+            _broadcast_match_ended(winner_id, data.entries, wt)
+        elif not _match_point_announced and maxi(s1, s2) >= TDM_POINT_CAP - 3:
+            _match_point_announced = true
+            var lead_t: String = "BLUE" if s1 >= s2 else "RED"
+            _send_hud_toast(0, "MATCH POINT — %s SQUADRON AT %d / %d!" % [lead_t, maxi(s1, s2), TDM_POINT_CAP])
+
 func _finish_match_by_kills() -> void:
     if winner_id > 0:
         return
@@ -9113,7 +9330,9 @@ func _finish_match_by_kills() -> void:
     else:
         winner_id = 1
     var win_team := 0
-    if _is_tdm_mode():
+    if _is_realism_mode():
+        win_team = 1 if int(realism_tickets.get(1, 0)) >= int(realism_tickets.get(2, 0)) else 2
+    elif _is_tdm_mode():
         win_team = 1 if int(data.get("team_1_score", 0)) >= int(data.get("team_2_score", 0)) else 2
     _broadcast_match_ended(winner_id, data.entries, win_team)
 
@@ -9173,17 +9392,66 @@ func get_scoreboard_data() -> Dictionary:
             "is_bot": is_bot,
             "ping_ms": ping_ms_sb,
         })
-        
+
+    # Include WSO crew members in the live & post-match scoreboard
+    var wso_src: Dictionary = combat_manager.wso_states if (combat_manager and not combat_manager.wso_states.is_empty()) else client_wso_states
+    for wid_raw in wso_src:
+        var wid: int = int(wid_raw)
+        if wid <= 0 or source_dict.has(wid):
+            continue
+        var ws: Dictionary = wso_src[wid_raw]
+        var wk: int = int(ws.get("kills", 0))
+        var wa: int = int(ws.get("assists", 0))
+        var wd: int = int(ws.get("deaths", 0))
+        var wt: int = int(ws.get("team", 0))
+        var wsc: int = wk * 100 + wa * 50 + int(ws.get("score", 0))
+        var wnm: String = _get_pilot_name(wid)
+        if wid == local_id:
+            wnm += " (You)"
+        if wt == 1:
+            t1_score += wk
+        elif wt == 2:
+            t2_score += wk
+        entries.append({
+            "id": wid,
+            "name": wnm,
+            "type": "WSO",
+            "team": wt,
+            "kills": wk,
+            "assists": wa,
+            "deaths": wd,
+            "kd": float(wk) if wd == 0 else (float(wk) / float(wd)),
+            "score": wsc,
+            "lap": 0,
+            "gate": 0,
+            "time": 0.0,
+            "is_bot": false,
+            "ping_ms": _get_peer_ping_ms(wid) if multiplayer.is_server() else -1,
+        })
+
+    if active_game_mode == GameMode.URBAN_TDM:
+        t1_score += int(tdm_bonus_points.get(1, 0))
+        t2_score += int(tdm_bonus_points.get(2, 0))
+    elif active_game_mode == GameMode.REALISM_TDM:
+        t1_score = int(realism_tickets.get(1, REALISM_TEAM_TICKETS))
+        t2_score = int(realism_tickets.get(2, REALISM_TEAM_TICKETS))
+
     if active_game_mode == GameMode.GATE_RACE:
         entries.sort_custom(func(a, b):
             if a.lap != b.lap: return a.lap > b.lap
             if a.gate != b.gate: return a.gate > b.gate
             return a.time < b.time
         )
+    elif active_game_mode == GameMode.URBAN_FFA or active_game_mode == GameMode.ATTACK_DEFEND:
+        entries.sort_custom(func(a, b):
+            if a.score != b.score: return a.score > b.score
+            if a.kills != b.kills: return a.kills > b.kills
+            return a.deaths < b.deaths
+        )
     else:
         entries.sort_custom(func(a, b):
             if a.kills != b.kills: return a.kills > b.kills
-            if a.assists != b.assists: return a.assists > b.assists
+            if a.score != b.score: return a.score > b.score
             return a.deaths < b.deaths
         )
         
@@ -10135,7 +10403,7 @@ func _peer_rewind_sec(id: int) -> float:
     return 0.0
 
 func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDirectSpaceState3D, is_rlm: bool) -> void:
-    if winner_id > 0 or session_phase == SessionPhase.LOBBY or session_phase == SessionPhase.LOADING or session_phase == SessionPhase.POST_MATCH:
+    if active_game_mode == GameMode.GATE_RACE or winner_id > 0 or session_phase == SessionPhase.LOBBY or session_phase == SessionPhase.LOADING or session_phase == SessionPhase.POST_MATCH:
         return
     var fire_pri: bool = p.get("fire_primary", false)
     var pri_slot: int = CombatManager.get_primary_slot(int(p.type))
@@ -10209,7 +10477,7 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
             _record_kill_feed(id, hit_id, "Cannon" if is_cannon else "Guns", ast_ids)
 
 func _server_fire_secondary(id: int) -> void:
-    if winner_id > 0 or takeoff_countdown > 0.0 or session_phase == SessionPhase.LOBBY or session_phase == SessionPhase.LOADING or session_phase == SessionPhase.POST_MATCH:
+    if active_game_mode == GameMode.GATE_RACE or winner_id > 0 or takeoff_countdown > 0.0 or session_phase == SessionPhase.LOBBY or session_phase == SessionPhase.LOADING or session_phase == SessionPhase.POST_MATCH:
         return
     if not players.has(id) or not combat_manager:
         return
@@ -10672,6 +10940,7 @@ func _physics_process(delta: float) -> void:
                         p["rearm_progress"] = 0.0
                         p["_rearm_tick_sec"] = 0.0
                         p["on_friendly_runway"] = false
+                        p["wso_directive"] = ""
                         _place_on_team_runway(p, id, int(p.get("team", 1)))
                         p.teleports = int(p.get("teleports", 0)) + 1
                         _send_hud_toast(id, ("REARMED & REPAIRED AT %s — POSITIONED FOR TAKEOFF!" if _is_realism_mode() else "REPAIRED AT %s — POSITIONED FOR TAKEOFF!") % str(rw_hit.get("name", "AIRFIELD")))
@@ -10856,7 +11125,7 @@ func _physics_process(delta: float) -> void:
                 st["bot"] = true
             elif peer_usernames.has(id):
                 st["nm"] = str(peer_usernames[id])
-            if _is_attack_defend_mode() and int(p.get("ground_score", 0)) > 0:
+            if int(p.get("ground_score", 0)) > 0:
                 st["gs"] = int(p.get("ground_score", 0))
             if active_game_mode == GameMode.GATE_RACE:
                 st["g"] = p.gate
@@ -11630,10 +11899,11 @@ func _trigger_catastrophic_crash(state: Dictionary, crash_position: Vector3, nor
     state.boosting = false
     state.input_age = 0.0
     state.boost = 1.0
-    state.gate = 0
+    if active_game_mode != GameMode.GATE_RACE:
+        state.gate = 0
     state.time += 5
     if local_id == int(node.name.trim_prefix("Racer_")):
-        _highlight_gate(0)
+        _highlight_gate(int(state.gate))
 
     var crashed_id: int = int(state.get("id", 0))
     if crashed_id == 0 and is_instance_valid(node):
@@ -12007,11 +12277,12 @@ func _fly(state: Dictionary, delta: float) -> void:
     if active_game_mode == GameMode.GATE_RACE and not gates.is_empty():
         if state.gate >= 0 and state.gate < gates.size() and node.position.distance_to(gates[state.gate]) < _gate_radius():
             print("GATE_PASSED %s %d" % [node.name, state.gate])
+            state.boost = minf(1.0, float(state.get("boost", 0.0)) + 0.30)
             state.gate += 1
             if state.gate == gates.size():
                 state.gate = 0
                 state.lap += 1
-                if winner_id == 0:
+                if state.lap >= 3 and winner_id == 0:
                     winner_id = int(node.name.trim_prefix("Racer_"))
                     print("LAP_FINISHED %d lap=%d time=%.1f" % [winner_id, state.lap, state.time])
                     var gdata := get_scoreboard_data()

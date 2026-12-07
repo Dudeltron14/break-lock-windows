@@ -629,30 +629,29 @@ func step_wso_cooldowns(delta: float) -> void:
 			ws.fire_cooldown = maxf(0.0, float(ws.fire_cooldown) - delta)
 		if float(ws.flare_cooldown) > 0.0:
 			ws.flare_cooldown = maxf(0.0, float(ws.flare_cooldown) - delta)
-		# Auto-reload Laser AGM/SDB
-		if int(ws.agm_ammo) < WSO_MAX_AGM:
-			ws.agm_reload_timer = float(ws.agm_reload_timer) + delta
-			if float(ws.agm_reload_timer) >= WSO_AGM_RELOAD:
+		# Auto-reload Laser AGM/SDB, A2A Pod & Flares only outside Realism TDM (Realism requires runway rearm!)
+		if not realism_mode:
+			if int(ws.agm_ammo) < WSO_MAX_AGM:
+				ws.agm_reload_timer = float(ws.agm_reload_timer) + delta
+				if float(ws.agm_reload_timer) >= WSO_AGM_RELOAD:
+					ws.agm_reload_timer = 0.0
+					ws.agm_ammo = mini(WSO_MAX_AGM, int(ws.agm_ammo) + 1)
+			else:
 				ws.agm_reload_timer = 0.0
-				ws.agm_ammo = mini(WSO_MAX_AGM, int(ws.agm_ammo) + 1)
-		else:
-			ws.agm_reload_timer = 0.0
-		# Auto-reload Off-Boresight A2A Pod
-		if int(ws.a2a_ammo) < WSO_MAX_A2A:
-			ws.a2a_reload_timer = float(ws.a2a_reload_timer) + delta
-			if float(ws.a2a_reload_timer) >= WSO_A2A_RELOAD:
+			if int(ws.a2a_ammo) < WSO_MAX_A2A:
+				ws.a2a_reload_timer = float(ws.a2a_reload_timer) + delta
+				if float(ws.a2a_reload_timer) >= WSO_A2A_RELOAD:
+					ws.a2a_reload_timer = 0.0
+					ws.a2a_ammo = mini(WSO_MAX_A2A, int(ws.a2a_ammo) + 1)
+			else:
 				ws.a2a_reload_timer = 0.0
-				ws.a2a_ammo = mini(WSO_MAX_A2A, int(ws.a2a_ammo) + 1)
-		else:
-			ws.a2a_reload_timer = 0.0
-		# Auto-recharge independent WSO flares
-		if int(ws.flares) < int(ws.max_flares):
-			ws.flare_recharge_timer = float(ws.flare_recharge_timer) + delta
-			if float(ws.flare_recharge_timer) >= WSO_FLARE_RECHARGE:
+			if int(ws.flares) < int(ws.max_flares):
+				ws.flare_recharge_timer = float(ws.flare_recharge_timer) + delta
+				if float(ws.flare_recharge_timer) >= WSO_FLARE_RECHARGE:
+					ws.flare_recharge_timer = 0.0
+					ws.flares = mini(int(ws.max_flares), int(ws.flares) + 1)
+			else:
 				ws.flare_recharge_timer = 0.0
-				ws.flares = mini(int(ws.max_flares), int(ws.flares) + 1)
-		else:
-			ws.flare_recharge_timer = 0.0
 		# Decay recent designation credit window (8s)
 		var rec: Dictionary = ws.get("recent_designated", {})
 		var expired: Array = []
@@ -1042,6 +1041,11 @@ func needs_rearm_or_repair(id: int, boost_level: float = 1.0) -> bool:
 			return true
 		if int(cs.get("flare_charges", 0)) < int(cs.get("max_flare_charges", 4)):
 			return true
+		var wid: int = get_wso_for_pilot(id)
+		if wid > 0 and wso_states.has(wid):
+			var ws: Dictionary = wso_states[wid]
+			if int(ws.get("agm_ammo", WSO_MAX_AGM)) < WSO_MAX_AGM or int(ws.get("a2a_ammo", WSO_MAX_A2A)) < WSO_MAX_A2A or int(ws.get("flares", WSO_MAX_FLARES)) < int(ws.get("max_flares", WSO_MAX_FLARES)):
+				return true
 	return false
 
 func rearm_and_repair(id: int) -> void:
@@ -1060,6 +1064,16 @@ func rearm_and_repair(id: int) -> void:
 	cs["is_overheated"] = false
 	cs["secondary_cooldown"] = 0.0
 	cs["flare_cooldown"] = 0.0
+	# Also restock any attached WSO crew member on runway rearm!
+	var wid: int = get_wso_for_pilot(id)
+	if wid > 0 and wso_states.has(wid):
+		var ws: Dictionary = wso_states[wid]
+		ws["agm_ammo"] = WSO_MAX_AGM
+		ws["a2a_ammo"] = WSO_MAX_A2A
+		ws["flares"] = int(ws.get("max_flares", WSO_MAX_FLARES))
+		ws["agm_reload_timer"] = 0.0
+		ws["a2a_reload_timer"] = 0.0
+		ws["flare_recharge_timer"] = 0.0
 
 func rearm_and_repair_step(id: int, frac: float, player_state: Dictionary = {}) -> void:
 	# Progressive per-second airfield service so pilots can abort & scramble early if attacked

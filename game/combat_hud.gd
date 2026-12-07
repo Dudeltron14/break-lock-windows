@@ -80,6 +80,8 @@ var show_fps_counter: bool = false
 var local_ping_ms: int = -1
 var show_controls_help: bool = false
 var spectator_hud_state: Dictionary = {} # {active, target_name, target_plane}
+var realism_tickets: Dictionary = {1: 16, 2: 16}
+var radar_jammed_until: float = -10.0
 
 func trigger_damage_indicator(attacker_world_pos: Vector3) -> void:
 	_dmg_flash_until = maxf(_dmg_flash_until, time_elapsed + 0.28)
@@ -135,6 +137,8 @@ func reset_match_overlays() -> void:
 	_damage_arcs.clear()
 	_dmg_flash_until = -10.0
 	_radio_feed.clear()
+	realism_tickets = {1: 16, 2: 16}
+	radar_jammed_until = -10.0
 
 func push_streak_banner(title: String, subtitle: String, col: Color = Color("ffcf40"), duration: float = 4.0) -> void:
 	_streak_banner = {
@@ -1033,6 +1037,8 @@ func get_cockpit_feed_data() -> Dictionary:
 		var is_ally: bool = (_is_team_mode() and local_team > 0 and int(v.get("team", 0)) == local_team)
 		if not is_ally and not is_enemy_spotted_in_realism(pid):
 			continue
+		if not is_ally and time_elapsed < radar_jammed_until:
+			continue
 		raw_contacts[pid] = {
 			"pos": pos,
 			"is_stealth": is_stealth,
@@ -1266,6 +1272,12 @@ func _draw() -> void:
 		return
 	if wso_mode:
 		_draw_wso_hud(vp_size)
+		var wso_p_id: int = int(wso_state_ref.get("pilot_id", 0))
+		var wso_p_node := _valid_node3d(visuals_ref.get(wso_p_id, {})) if wso_p_id > 0 else null
+		var wso_p_pos: Vector3 = wso_p_node.global_position if wso_p_node else (camera_ref.global_position if is_instance_valid(camera_ref) else Vector3.ZERO)
+		_draw_attack_defend_overlay(wso_p_pos, vp_size, 84.0)
+		if active_game_mode == 3:
+			_draw_realism_tickets_strip(vp_size, 84.0)
 		_draw_radio_feed(vp_size)
 		_draw_perf_badge(vp_size)
 		return
@@ -1406,6 +1418,15 @@ func _draw() -> void:
 	if (not snap.component_damage.is_empty() or (active_game_mode == 3 and l_max_hp > 0.0 and l_hp < l_max_hp - 0.5)) and not local_visual_ref.get("destroyed", false):
 		_draw_damage_widget(vp_size, strip.end.x + 12.0, layout, snap)
 	_draw_attack_defend_overlay(plane_pos, vp_size, strip.end.y + 6.0)
+	if active_game_mode == 3:
+		_draw_realism_tickets_strip(vp_size, strip.end.y + 6.0)
+	if time_elapsed < radar_jammed_until:
+		var j_rem: float = maxf(0.0, radar_jammed_until - time_elapsed)
+		var jw := 280.0
+		var jrect := Rect2((vp_size.x - jw) * 0.5, strip.end.y + 34.0, jw, 22.0)
+		draw_rect(jrect, Color(0.18, 0.04, 0.02, 0.85))
+		draw_rect(jrect, Color(1.0, 0.52, 0.22, 0.90), false, 1.4)
+		draw_string(ThemeDB.fallback_font, jrect.position + Vector2(0.0, 15.0), "AWACS DOWN  ·  RADAR JAMMED (%.0fs)" % j_rem, HORIZONTAL_ALIGNMENT_CENTER, jw, 11, Color(1.0, 0.72, 0.36))
 	_draw_base_defense_diamonds(plane_pos, vp_size)
 	_draw_ils_approach_overlay(plane_pos, plane_basis, vp_size)
 	var alert_y: float = strip.end.y + (36.0 if active_game_mode == 4 else 10.0)
@@ -1414,6 +1435,20 @@ func _draw() -> void:
 	_draw_arcade_status_widgets(vp_size)
 	_draw_awacs_and_streak_overlays(plane_pos, plane_basis, vp_size, alert_y)
 	_draw_gear_indicator(vp_size)
+
+func _draw_realism_tickets_strip(vp_size: Vector2, top_y: float) -> void:
+	var b_tk: int = int(realism_tickets.get(1, 16))
+	var r_tk: int = int(realism_tickets.get(2, 16))
+	var bw := 320.0
+	var bh := 22.0
+	var rect := Rect2((vp_size.x - bw) * 0.5, top_y, bw, bh)
+	draw_rect(rect, Color(0.02, 0.05, 0.09, 0.82))
+	draw_rect(rect, Color(0.35, 0.58, 0.78, 0.65), false, 1.2)
+	var font := ThemeDB.fallback_font
+	var b_col: Color = Color(1.0, 0.36, 0.28) if b_tk <= 3 else Color(0.45, 0.82, 1.0)
+	var r_col: Color = Color(1.0, 0.36, 0.28) if r_tk <= 3 else Color(1.0, 0.55, 0.45)
+	draw_string(font, rect.position + Vector2(10.0, 15.0), "BLUE TICKETS: %d" % b_tk, HORIZONTAL_ALIGNMENT_LEFT, bw * 0.5 - 10.0, 11, b_col)
+	draw_string(font, rect.position + Vector2(bw * 0.5, 15.0), "RED TICKETS: %d" % r_tk, HORIZONTAL_ALIGNMENT_RIGHT, bw * 0.5 - 10.0, 11, r_col)
 
 func _draw_damage_widget(vp_size: Vector2, min_x: float, layout: Dictionary, snap: Dictionary) -> void:
 	var zones := AirframeDamageRef.zones(snap.plane_type)
@@ -1721,6 +1756,8 @@ func _draw_all_target_diamonds(plane_pos: Vector3, plane_basis: Basis, vp_size: 
 		var proj: Dictionary = project_world_to_screen(camera_ref, t_pos, vp_size, 45.0)
 		var is_ally: bool = (_is_team_mode() and local_team > 0 and int(v.get("team", 0)) == local_team)
 		if not is_ally and not is_enemy_spotted_in_realism(pid):
+			continue
+		if not is_ally and time_elapsed < radar_jammed_until:
 			continue
 		var is_locked_target: bool = (not is_ally) and (int(local_visual_ref.get("lock_target_id", 0)) == pid)
 		var lock_state: int = int(local_visual_ref.get("lock_state", 0)) if is_locked_target else 0
@@ -2091,6 +2128,8 @@ func _draw_cockpit_minimap_widget(rect: Rect2, plane_pos: Vector3, plane_basis: 
 			var is_ally: bool = (_is_team_mode() and local_team > 0 and int(v.get("team", 0)) == local_team)
 			if not is_ally and not is_enemy_spotted_in_realism(pid):
 				continue
+			if not is_ally and time_elapsed < radar_jammed_until:
+				continue
 			var is_locked: bool = (int(local_visual_ref.get("lock_target_id", 0)) == pid)
 			var bcol: Color = fri if is_ally else (warn if is_locked else alt_col)
 			draw_rect(Rect2(bp - Vector2(2.5, 2.5), Vector2(5, 5)), bcol)
@@ -2194,6 +2233,8 @@ func _draw_cockpit_minimap_widget(rect: Rect2, plane_pos: Vector3, plane_basis: 
 		var blip_pos := center + Vector2(sin(angle), -cos(angle)) * (r_ratio * radius)
 		var is_ally: bool = (_is_team_mode() and local_team > 0 and int(v.get("team", 0)) == local_team)
 		if not is_ally and not is_enemy_spotted_in_realism(pid):
+			continue
+		if not is_ally and time_elapsed < radar_jammed_until:
 			continue
 		var is_locked: bool = (not is_ally) and (int(local_visual_ref.get("lock_target_id", 0)) == pid)
 		var bcol := fri if is_ally else (warn if is_locked else alt_col)
@@ -2815,7 +2856,7 @@ func _draw_attack_defend_overlay(plane_pos: Vector3, vp_size: Vector2, bar_y: fl
 	if main_sc == null or not main_sc.has_method("_is_attack_defend_mode") or not main_sc._is_attack_defend_mode():
 		return
 	var font: Font = ThemeDB.fallback_font
-	var my_team: int = int(local_visual_ref.get("team", 1))
+	var my_team: int = int(wso_state_ref.get("team", 1)) if wso_mode else int(local_visual_ref.get("team", 1))
 	var is_attacker: bool = (my_team == 1)
 	var tickets: int = int(main_sc.attacker_tickets)
 	var max_tickets: int = int(main_sc.ATTACK_DEFEND_TICKETS)

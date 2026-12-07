@@ -212,6 +212,7 @@ func _build_ui() -> void:
 	_mode_select.name = "LobbyModeSelect"
 	_mode_select.add_item("URBAN FFA · Free For All", 0)
 	_mode_select.add_item("URBAN TDM · Team Deathmatch", 1)
+	_mode_select.add_item("GATE RACE · 3-Lap Aerial Course", 2)
 	_mode_select.add_item("REALISM TDM · Ammo, Reload & Airfield Rearm", 3)
 	_mode_select.add_item("ATTACK / DEFEND · Strike Objectives vs. Defenders", 4)
 	_mode_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL

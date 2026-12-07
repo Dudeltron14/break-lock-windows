@@ -259,7 +259,11 @@ func show_summary(
 		var win_team: int = int(summary.get("win_team", 0))
 		var local_pid: int = int(summary.get("local_id", 0))
 		if _team_score_label:
-			if not team_scores.is_empty():
+			var custom_banner: String = str(summary.get("score_banner", ""))
+			if not custom_banner.is_empty():
+				_team_score_label.text = custom_banner
+				_team_score_label.visible = true
+			elif not team_scores.is_empty():
 				var b_sc: int = int(team_scores.get(1, 0))
 				var r_sc: int = int(team_scores.get(2, 0))
 				var w_tag := "  ·  BLUE WINS" if win_team == 1 else ("  ·  RED WINS" if win_team == 2 else "")
@@ -293,7 +297,7 @@ func show_summary(
 			if is_gate_race and e.has("time"):
 				l_stat.text = "%.1fs" % float(e.get("time", 0.0))
 			elif e.has("kills"):
-				l_stat.text = "%d K  ·  %d A  ·  %d D" % [int(e.get("kills", 0)), int(e.get("assists", 0)), int(e.get("deaths", 0))]
+				l_stat.text = "%d K  ·  %d A  ·  %d D  ·  %d PTS" % [int(e.get("kills", 0)), int(e.get("assists", 0)), int(e.get("deaths", 0)), int(e.get("score", 0))]
 			elif e.has("time"):
 				l_stat.text = "%.1fs" % float(e.get("time", 0.0))
 			else:
