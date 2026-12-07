@@ -317,13 +317,27 @@ func _build_ui() -> void:
 	var reset_btn := Button.new()
 	reset_btn.name = "ResetVideo"
 	reset_btn.text = "RESET DEFAULTS"
-	reset_btn.custom_minimum_size = Vector2(170, 38)
+	reset_btn.custom_minimum_size = Vector2(160, 38)
 	reset_btn.pressed.connect(func():
 		settings = _default_settings()
 		_sync_ui_from_settings()
 		apply_settings(true)
 	)
 	btn_row.add_child(reset_btn)
+
+	var logs_btn := Button.new()
+	logs_btn.name = "OpenLogsFolder"
+	logs_btn.text = "OPEN LOGS FOLDER"
+	logs_btn.tooltip_text = "Open the folder containing godot.log so you can share bug/performance logs"
+	logs_btn.custom_minimum_size = Vector2(175, 38)
+	logs_btn.pressed.connect(func():
+		var logs_dir := ProjectSettings.globalize_path("user://logs")
+		DirAccess.make_dir_recursive_absolute(logs_dir)
+		OS.shell_open(logs_dir)
+		if _status_label:
+			_status_label.text = "Opened logs folder — share godot.log for bug reports"
+	)
+	btn_row.add_child(logs_btn)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL

@@ -22,6 +22,12 @@ config/features=PackedStringArray("4.7")
 
 driver/output_latency=40
 
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/enable_file_logging.pc=true
+file_logging/max_log_files=5
+
 [display]
 
 window/size/viewport_width=1920

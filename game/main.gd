@@ -4491,6 +4491,9 @@ func _make_ui() -> void:
         if not fv.is_empty():
             build_ver = fv
     version_lbl.text = "BREAK LOCK  ·  %s  ·  Windows Forward+" % build_ver
+    print("[BOOT] Break Lock %s | OS=%s | GPU=%s | Renderer=%s" % [
+        build_ver, OS.get_name(), RenderingServer.get_video_adapter_name(), RenderingServer.get_current_rendering_method()
+    ])
     version_lbl.anchor_left = 0.0
     version_lbl.anchor_right = 0.0
     version_lbl.anchor_top = 1.0
