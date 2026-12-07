@@ -15,9 +15,11 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import shutil
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +31,9 @@ log = logging.getLogger('lobby')
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'  # Unambiguous (no 0/O/1/I)
 DATA_DIR = Path(os.environ.get('DATA_DIR', '/data'))
 RELEASES_DIR = DATA_DIR / 'releases'
+CLIENT_LOGS_DIR = DATA_DIR / 'client_logs'
+MAX_CLIENT_LOGS = 100
+MAX_CLIENT_LOG_BYTES = 512 * 1024
 SERVER_CURRENT = DATA_DIR / 'server_current.pck'
 GODOT_BIN = os.environ.get('GODOT_BIN', '/usr/local/bin/godot-headless')
 PORT = int(os.environ.get('PORT', '8080'))
@@ -66,6 +71,8 @@ class LobbyState:
         self.next_port = 9100
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         RELEASES_DIR.mkdir(parents=True, exist_ok=True)
+        CLIENT_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        self._log_rate: dict[str, float] = {}
         self._load_existing_version()
 
     def _load_existing_version(self) -> None:
@@ -334,18 +341,86 @@ def create_app(state: LobbyState | None = None) -> web.Application:
             await client_ws.close()
         return client_ws
 
+    def _require_admin_auth(req: web.Request, raw_body: bytes = b'') -> None:
+        if not UPDATE_SECRET:
+            return
+        auth_hdr = req.headers.get('Authorization', '')
+        sig_hdr = req.headers.get('X-Update-Signature', '')
+        expected_sig = 'sha256=' + hmac.new(UPDATE_SECRET.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+        bearer_ok = hmac.compare_digest(auth_hdr, f'Bearer {UPDATE_SECRET}')
+        sig_ok = hmac.compare_digest(sig_hdr, expected_sig)
+        if not (bearer_ok or sig_ok):
+            raise web.HTTPUnauthorized(text='Invalid update signature/token')
+
     async def handle_admin_update(req: web.Request) -> web.Response:
-        if UPDATE_SECRET:
-            raw = await req.read()
-            auth_hdr = req.headers.get('Authorization', '')
-            sig_hdr = req.headers.get('X-Update-Signature', '')
-            expected_sig = 'sha256=' + hmac.new(UPDATE_SECRET.encode('utf-8'), raw, hashlib.sha256).hexdigest()
-            bearer_ok = hmac.compare_digest(auth_hdr, f'Bearer {UPDATE_SECRET}')
-            sig_ok = hmac.compare_digest(sig_hdr, expected_sig)
-            if not (bearer_ok or sig_ok):
-                raise web.HTTPUnauthorized(text='Invalid update signature/token')
+        raw = await req.read()
+        _require_admin_auth(req, raw)
         result = await st.sync_latest_release(force=False)
         return web.json_response(result)
+
+    async def handle_upload_client_log(req: web.Request) -> web.Response:
+        client_ip = (req.headers.get('CF-Connecting-IP') or req.headers.get('X-Forwarded-For') or req.remote or 'unknown').split(',')[0].strip()
+        now = time.monotonic()
+        if now - st._log_rate.get(client_ip, 0.0) < 8.0:
+            raise web.HTTPTooManyRequests(text='Please wait a few seconds before uploading another log.')
+        st._log_rate[client_ip] = now
+        raw = await req.read()
+        if len(raw) > MAX_CLIENT_LOG_BYTES:
+            raw = raw[-MAX_CLIENT_LOG_BYTES:]
+        callsign, version, room_code, reason, gpu, log_body = 'pilot', 'unknown', 'none', 'auto', '', ''
+        try:
+            import json as _json
+            parsed = _json.loads(raw.decode('utf-8', errors='replace'))
+            if isinstance(parsed, dict):
+                callsign = str(parsed.get('callsign', 'pilot'))
+                version = str(parsed.get('version', 'unknown'))
+                room_code = str(parsed.get('room_code', '') or 'none')
+                reason = str(parsed.get('reason', 'auto'))
+                gpu = str(parsed.get('gpu', ''))
+                log_body = str(parsed.get('log', ''))
+            else:
+                log_body = raw.decode('utf-8', errors='replace')
+        except Exception:
+            log_body = raw.decode('utf-8', errors='replace')
+        safe_cs = re.sub(r'[^A-Za-z0-9_-]+', '_', callsign).strip('_')[:20] or 'pilot'
+        safe_rm = re.sub(r'[^A-Za-z0-9_-]+', '_', room_code).strip('_')[:10] or 'none'
+        ts = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+        fname = f'{ts}_{safe_cs}_{safe_rm}_{secrets.token_hex(2)}.log'
+        header = (
+            f'=== BREAK LOCK CLIENT LOG ===\n'
+            f'Timestamp: {ts} UTC\n'
+            f'Callsign:  {callsign}\n'
+            f'Version:   {version}\n'
+            f'Room:      {room_code}\n'
+            f'Reason:    {reason}\n'
+            f'GPU:       {gpu}\n'
+            f'=============================\n\n'
+        )
+        CLIENT_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        (CLIENT_LOGS_DIR / fname).write_text(header + log_body, encoding='utf-8', errors='replace')
+        # Keep only the newest MAX_CLIENT_LOGS files
+        files = sorted(CLIENT_LOGS_DIR.glob('*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in files[MAX_CLIENT_LOGS:]:
+            old.unlink(missing_ok=True)
+        log.info('Saved client log %s (%d bytes, reason=%s)', fname, len(log_body), reason)
+        return web.json_response({'ok': True, 'file': fname})
+
+    async def handle_list_client_logs(req: web.Request) -> web.Response:
+        _require_admin_auth(req)
+        CLIENT_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+        files = sorted(CLIENT_LOGS_DIR.glob('*.log'), key=lambda p: p.stat().st_mtime, reverse=True)
+        items = [{'file': p.name, 'bytes': p.stat().st_size} for p in files]
+        return web.json_response({'count': len(items), 'logs': items})
+
+    async def handle_get_client_log(req: web.Request) -> web.Response:
+        _require_admin_auth(req)
+        name = req.match_info['name']
+        if not re.fullmatch(r'[A-Za-z0-9_.-]+\.log', name):
+            raise web.HTTPBadRequest(text='Invalid log filename')
+        target = (CLIENT_LOGS_DIR / name).resolve()
+        if target.parent != CLIENT_LOGS_DIR.resolve() or not target.is_file():
+            raise web.HTTPNotFound(text='Log not found')
+        return web.Response(text=target.read_text(encoding='utf-8', errors='replace'), content_type='text/plain')
 
     async def handle_static(_req: web.Request) -> web.StreamResponse:
         raise web.HTTPFound(location=RELEASES_REDIRECT_URL)
@@ -388,6 +463,9 @@ def create_app(state: LobbyState | None = None) -> web.Application:
     app.router.add_get('/api/rooms/{code}', handle_get_room)
     app.router.add_get('/ws/{code}', handle_ws_proxy)
     app.router.add_post('/api/admin/update', handle_admin_update)
+    app.router.add_post('/api/client-logs', handle_upload_client_log)
+    app.router.add_get('/api/admin/logs', handle_list_client_logs)
+    app.router.add_get('/api/admin/logs/{name}', handle_get_client_log)
     app.router.add_get('/', handle_static)
     app.router.add_get('/{tail:.*}', handle_static)
     return app

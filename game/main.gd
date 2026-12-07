@@ -835,6 +835,48 @@ func _ws_url_for_room(origin: String, code: String) -> String:
     var ws_base := norm.replace("https://", "wss://").replace("http://", "ws://")
     return "%s/ws/%s" % [ws_base, code.strip_edges().to_upper()]
 
+func _upload_client_log(reason: String = "auto") -> void:
+    if is_dedicated or DisplayServer.get_name() == "headless":
+        return
+    var log_path := "user://logs/godot.log"
+    var log_text := ""
+    if FileAccess.file_exists(log_path):
+        var f := FileAccess.open(log_path, FileAccess.READ)
+        if f:
+            var sz := f.get_length()
+            var max_read := 262144 # Last 256 KB
+            if sz > max_read:
+                f.seek(sz - max_read)
+            log_text = f.get_buffer(mini(sz, max_read)).get_string_from_utf8()
+            f.close()
+    if log_text.is_empty():
+        log_text = "(godot.log empty or unavailable)\n"
+    var build_ver := "dev"
+    if FileAccess.file_exists("res://build_version.txt"):
+        build_ver = FileAccess.get_file_as_string("res://build_version.txt").strip_edges()
+    var payload := JSON.stringify({
+        "callsign": _effective_local_username(),
+        "version": build_ver,
+        "room_code": active_room_code,
+        "reason": reason,
+        "gpu": RenderingServer.get_video_adapter_name(),
+        "log": log_text,
+    })
+    var http := HTTPRequest.new()
+    http.timeout = 8.0
+    add_child(http)
+    http.request_completed.connect(func(res: int, code: int, _hdrs: PackedStringArray, _body: PackedByteArray):
+        if is_instance_valid(http):
+            http.queue_free()
+        if reason == "manual" and video_panel and video_panel.get("_status_label") != null:
+            var ok := (res == HTTPRequest.RESULT_SUCCESS and code >= 200 and code < 300)
+            video_panel._status_label.text = "✓ Debug log uploaded to server!" if ok else ("Log upload failed (HTTP %d)" % code)
+    )
+    var url := _detect_lobby_origin() + "/api/client-logs"
+    var err := http.request(url, ["Content-Type: application/json", "User-Agent: BreakLock-Windows/0.4"], HTTPClient.METHOD_POST, payload)
+    if err != OK:
+        http.queue_free()
+
 func _build_room_invite_url() -> String:
     return active_room_code.strip_edges().to_upper()
 
@@ -3901,6 +3943,7 @@ func _make_ui() -> void:
     video_panel.name = "VideoSettings"
     video_panel.back_requested.connect(_close_video_settings)
     video_panel.settings_applied.connect(_on_video_settings_applied)
+    video_panel.upload_log_requested.connect(func(): _upload_client_log("manual"))
     video_overlay.add_child(video_panel)
     video_overlay.hide()
     var mast := VBoxContainer.new()
@@ -7199,6 +7242,8 @@ func _leave_flight() -> void:
     if leaving:
         return
     leaving = true
+    if not is_dedicated and (session_phase == SessionPhase.IN_MATCH or session_phase == SessionPhase.POST_MATCH):
+        _upload_client_log("match_end")
     kbm_throttle = 0.5
     if kbm_overlay:
         kbm_overlay.hide()

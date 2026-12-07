@@ -8,6 +8,7 @@ extends VBoxContainer
 
 signal back_requested
 signal settings_applied(settings: Dictionary)
+signal upload_log_requested
 
 const SETTINGS_PATH := "user://video_settings.json"
 const FIXED_ASPECT := 16.0 / 9.0
@@ -327,17 +328,29 @@ func _build_ui() -> void:
 
 	var logs_btn := Button.new()
 	logs_btn.name = "OpenLogsFolder"
-	logs_btn.text = "OPEN LOGS FOLDER"
-	logs_btn.tooltip_text = "Open the folder containing godot.log so you can share bug/performance logs"
-	logs_btn.custom_minimum_size = Vector2(175, 38)
+	logs_btn.text = "OPEN LOGS"
+	logs_btn.tooltip_text = "Open the folder containing godot.log"
+	logs_btn.custom_minimum_size = Vector2(120, 38)
 	logs_btn.pressed.connect(func():
 		var logs_dir := ProjectSettings.globalize_path("user://logs")
 		DirAccess.make_dir_recursive_absolute(logs_dir)
 		OS.shell_open(logs_dir)
 		if _status_label:
-			_status_label.text = "Opened logs folder — share godot.log for bug reports"
+			_status_label.text = "Opened logs folder (godot.log)"
 	)
 	btn_row.add_child(logs_btn)
+
+	var upload_btn := Button.new()
+	upload_btn.name = "UploadDebugLog"
+	upload_btn.text = "SEND LOG"
+	upload_btn.tooltip_text = "Upload your current debug log directly to the Break Lock server for review"
+	upload_btn.custom_minimum_size = Vector2(120, 38)
+	upload_btn.pressed.connect(func():
+		upload_log_requested.emit()
+		if _status_label:
+			_status_label.text = "Uploading debug log to server..."
+	)
+	btn_row.add_child(upload_btn)
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
