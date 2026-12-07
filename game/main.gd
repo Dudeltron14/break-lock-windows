@@ -5464,7 +5464,8 @@ func _process(delta: float) -> void:
                     flight_audio.set_seeker_tone(0)
 
                 var local_gun_active: bool = (
-                    _local_gun_trigger_held
+                    not _is_local_wso()
+                    and _local_gun_trigger_held
                     and not bool(visual.get("is_overheated", false))
                     and local_weapon_slot != 2
                     and (not bool(visual.get("realism_mode", false)) or (int(visual.get("mag_ammo", 1)) > 0 and float(visual.get("reload_timer", 0.0)) <= 0.0))
@@ -8627,6 +8628,8 @@ func _server_apply_wso_input(wso_id: int, g_yaw: float, g_pitch: float, wpn_slot
     if flare_edge:
         var fres: Dictionary = combat_manager.deploy_wso_flares(wso_id, pilot_id, p_node.global_position, p_node.global_basis, p_state.velocity)
         if bool(fres.get("deployed", false)):
+            _play_combat_sfx(p_node.global_position, "flare")
+            _broadcast_rpc(_play_combat_sfx_rpc, [p_node.global_position, "flare"])
             var dec_n: int = int(fres.get("decoyed_count", 0))
             if dec_n > 0 and wso_id == local_id:
                 _show_hud_toast("WSO FLARES DECOYED %d MISSILE%s (+%d)" % [dec_n, "" if dec_n == 1 else "S", dec_n * 50])
@@ -8634,7 +8637,10 @@ func _server_apply_wso_input(wso_id: int, g_yaw: float, g_pitch: float, wpn_slot
         var origin: Vector3 = p_node.global_position + p_node.global_basis * Vector3(0.0, -1.65, 0.45)
         var g_basis: Basis = Basis(Vector3.UP, g_yaw) * Basis(Vector3.RIGHT, clampf(g_pitch, deg_to_rad(-85.0), deg_to_rad(25.0)))
         var aim_dir: Vector3 = (-g_basis.z).normalized()
-        combat_manager.fire_wso_weapon(wso_id, pilot_id, origin, aim_dir, p_state.velocity, players)
+        var launched: Dictionary = combat_manager.fire_wso_weapon(wso_id, pilot_id, origin, aim_dir, p_state.velocity, players)
+        if not launched.is_empty():
+            _play_combat_sfx(origin, "missile")
+            _broadcast_rpc(_play_combat_sfx_rpc, [origin, "missile"])
 
 @rpc("any_peer", "call_remote", "reliable")
 func rpc_wso_controls(g_yaw: float, g_pitch: float, wpn_slot: int, fire_edge: bool, flare_edge: bool, des_active: bool, des_tid: int, des_pt: Vector3) -> void:
@@ -9207,7 +9213,8 @@ func _physics_process(delta: float) -> void:
         var fire_primary: bool = not paused and (_kbm_pressed("FirePrimary", Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)) or Input.is_key_pressed(KEY_SPACE) or (controller_panel and controller_panel.is_action_active("FirePrimary")))
         var fire_sec: bool = not paused and (_kbm_pressed("FireSecondary", Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)) or (controller_panel and controller_panel.is_action_active("FireSecondary")))
         var fire_flare: bool = not paused and (_kbm_pressed("Flares", Input.is_key_pressed(KEY_X)) or (controller_panel and controller_panel.is_action_active("Flares")))
-        var toggle_gear: bool = not paused and _kbm_pressed("Gear", Input.is_key_pressed(KEY_G))
+        var is_wso_seat: bool = _is_local_wso()
+        var toggle_gear: bool = not is_wso_seat and not paused and _kbm_pressed("Gear", Input.is_key_pressed(KEY_G))
         if toggle_gear and not bool(_combat_btn_prev.get("gear", false)):
             if multiplayer.is_server():
                 _server_toggle_gear(local_id)
@@ -9215,7 +9222,7 @@ func _physics_process(delta: float) -> void:
                 request_toggle_gear.rpc_id(1)
         _combat_btn_prev["gear"] = toggle_gear
 
-        var missile_trigger: bool = fire_sec or ((local_weapon_slot == 2 or bomber_view) and fire_primary)
+        var missile_trigger: bool = not is_wso_seat and (fire_sec or ((local_weapon_slot == 2 or bomber_view) and fire_primary))
         if missile_trigger and not bool(_combat_btn_prev["sec"]):
             if multiplayer.is_server():
                 _server_fire_secondary(local_id)
@@ -9223,14 +9230,14 @@ func _physics_process(delta: float) -> void:
                 request_fire_secondary.rpc_id(1)
         _combat_btn_prev["sec"] = missile_trigger
 
-        if fire_flare and not bool(_combat_btn_prev["flare"]):
+        if not is_wso_seat and fire_flare and not bool(_combat_btn_prev["flare"]):
             if multiplayer.is_server():
                 _server_deploy_flares(local_id)
             elif local_id > 0:
                 request_deploy_flares.rpc_id(1)
-        _combat_btn_prev["flare"] = fire_flare
+        _combat_btn_prev["flare"] = (not is_wso_seat) and fire_flare
 
-        var gun_firing: bool = fire_primary and local_weapon_slot != 2 and not bomber_view
+        var gun_firing: bool = not is_wso_seat and fire_primary and local_weapon_slot != 2 and not bomber_view
         _local_gun_trigger_held = gun_firing and not paused
 
         # Refresh RWR & target-diamond LOS cache in _physics_process at ~8 Hz (avoids main-thread raycast stalls)
