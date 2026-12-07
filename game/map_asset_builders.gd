@@ -1371,3 +1371,276 @@ static func build_alpine_observatory(parent: Node3D, pos: Vector3) -> Node3D:
 	_commit_mesh(root, st, _vcol_mat(0.56, 0.22), "AlpineObservatoryMesh")
 	_add_box_col(root, Vector3(0.0, 12.0, 0.0), Vector3(72.0, 24.0, 56.0))
 	return root
+
+static func _emissive_mat(col: Color, energy: float = 3.5) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	mat.emission_enabled = true
+	mat.emission = col
+	mat.emission_energy_multiplier = energy
+	return mat
+
+# ==============================================================================
+# #19 ARCHIPELAGO VOLCANIC TWIN-DOME OBSERVATORY COMPLEX (HERO LANDMARK)
+# ==============================================================================
+static func build_archipelago_observatory(parent: Node3D, pos: Vector3, rot_y: float = 0.0) -> Node3D:
+	var root := Node3D.new()
+	root.name = "ArchipelagoObservatory"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var conc := Color(0.62, 0.63, 0.60)
+	var conc_dk := Color(0.38, 0.39, 0.38)
+	var basalt := Color(0.26, 0.25, 0.26)
+	var dome_w := Color(0.94, 0.96, 0.98)
+	var dome_rib := Color(0.72, 0.76, 0.81)
+	var slit_blk := Color(0.06, 0.08, 0.11)
+	var tube_met := Color(0.36, 0.40, 0.46)
+	var glass := Color(0.14, 0.38, 0.52)
+	var steel_red := Color(0.82, 0.22, 0.16)
+	var pad_dk := Color(0.22, 0.24, 0.27)
+	var pad_yel := Color(0.96, 0.80, 0.18)
+
+	# Massive 44m-deep volcanic retaining plinth so ZERO corners ever float on caldera slopes
+	_add_frustum(st, _xf(Vector3(0.0, -44.0, 0.0)), Vector2(138.0, 106.0), Vector2(114.0, 84.0), 47.0, basalt, conc_dk)
+	# Upper concrete science terrace deck
+	_add_box(st, _xf(Vector3(0.0, 5.5, 0.0)), Vector3(106.0, 5.0, 76.0), conc, conc_dk)
+
+	# Main Operations Hall & Elevated Glass Gallery
+	_add_box(st, _xf(Vector3(4.0, 14.0, -6.0)), Vector3(64.0, 12.0, 38.0), conc, conc_dk)
+	_add_box(st, _xf(Vector3(4.0, 15.0, 13.2)), Vector3(44.0, 4.4, 0.8), glass)
+	_add_box(st, _xf(Vector3(4.0, 15.0, -25.2)), Vector3(44.0, 4.4, 0.8), glass)
+
+	# PRIMARY GIANT OBSERVATORY DOME (34m diameter, west side)
+	var dx1 := -24.0
+	var dz1 := -4.0
+	_add_cyl(st, _xf(Vector3(dx1, 20.0, dz1)), 22.5, 21.5, 22.0, 24, conc, true)
+	# Concrete buttress ribs around primary drum
+	for bi in range(8):
+		var ba := float(bi) * TAU / 8.0
+		_add_box(st, _xf(Vector3(dx1 + cos(ba) * 21.8, 19.0, dz1 + sin(ba) * 21.8), Vector3(0.0, -rad_to_deg(ba), 0.0)), Vector3(2.8, 20.0, 2.2), conc_dk)
+	# Gleaming white segmented hemisphere dome + true curved meridian ribs
+	_add_dome(st, _xf(Vector3(dx1, 30.8, dz1)), 21.2, 22.5, 10, 24, dome_w)
+	for az_deg in [-55.0, 55.0, 125.0, -125.0]:
+		var az := deg_to_rad(az_deg)
+		var ca := cos(az)
+		var sa := sin(az)
+		for seg_i in range(5):
+			var th0 := deg_to_rad(8.0 + float(seg_i) * 14.5)
+			var th1 := deg_to_rad(8.0 + float(seg_i + 1) * 14.5)
+			var p0 := Vector3(dx1 + ca * 21.35 * cos(th0), 30.8 + 22.65 * sin(th0), dz1 + sa * 21.35 * cos(th0))
+			var p1 := Vector3(dx1 + ca * 21.35 * cos(th1), 30.8 + 22.65 * sin(th1), dz1 + sa * 21.35 * cos(th1))
+			_add_beam(st, p0, p1, 0.55, dome_rib)
+	# Twin shutter rails + recessed dark aperture + visible optical telescope barrel with lens cavity
+	_add_box(st, _xf(Vector3(dx1, 43.2, dz1 + 15.2), Vector3(-36.0, 0.0, 0.0)), Vector3(9.2, 23.0, 4.4), dome_rib)
+	_add_box(st, _xf(Vector3(dx1, 43.5, dz1 + 16.6), Vector3(-36.0, 0.0, 0.0)), Vector3(5.6, 21.0, 2.6), slit_blk)
+	_add_cyl(st, _xf(Vector3(dx1, 45.0, dz1 + 18.8), Vector3(54.0, 0.0, 0.0)), 2.1, 2.4, 11.0, 12, tube_met, true, true)
+	_add_cyl(st, _xf(Vector3(dx1, 48.3, dz1 + 23.3), Vector3(54.0, 0.0, 0.0)), 2.35, 2.35, 1.1, 12, conc_dk, true, true)
+	_add_cyl(st, _xf(Vector3(dx1, 48.65, dz1 + 23.75), Vector3(54.0, 0.0, 0.0)), 1.75, 1.75, 0.35, 12, slit_blk, true, true)
+
+	# SECONDARY AUXILIARY DOME (20m diameter, east side)
+	var dx2 := 30.0
+	var dz2 := -10.0
+	_add_cyl(st, _xf(Vector3(dx2, 18.0, dz2)), 13.5, 13.0, 16.0, 18, conc, true)
+	_add_dome(st, _xf(Vector3(dx2, 25.8, dz2)), 12.8, 13.5, 8, 18, dome_w)
+	_add_box(st, _xf(Vector3(dx2, 33.4, dz2 + 9.2), Vector3(-34.0, 0.0, 0.0)), Vector3(5.2, 13.5, 2.8), dome_rib)
+	_add_box(st, _xf(Vector3(dx2, 33.6, dz2 + 10.1), Vector3(-34.0, 0.0, 0.0)), Vector3(3.0, 12.2, 1.8), slit_blk)
+
+	# South-East Cantilevered Helipad with Yellow 'H' Marking (wide-open 360° rotor clearance)
+	var hx := 26.0
+	var hz := 24.0
+	_add_cyl(st, _xf(Vector3(hx, 8.2, hz)), 13.5, 13.5, 1.2, 18, pad_dk, true, true)
+	_add_cyl(st, _xf(Vector3(hx, 8.85, hz)), 11.5, 11.5, 0.25, 18, pad_yel, true, true)
+	_add_cyl(st, _xf(Vector3(hx, 8.95, hz)), 10.2, 10.2, 0.25, 18, pad_dk, true, true)
+	_add_box(st, _xf(Vector3(hx - 3.0, 9.15, hz)), Vector3(1.5, 0.22, 8.6), pad_yel)
+	_add_box(st, _xf(Vector3(hx + 3.0, 9.15, hz)), Vector3(1.5, 0.22, 8.6), pad_yel)
+	_add_box(st, _xf(Vector3(hx, 9.15, hz)), Vector3(6.8, 0.22, 1.5), pad_yel)
+
+	# Tall Braced Red/White Telemetry Mast on Rear NE Corner (well clear of SE helipad)
+	var mx := 44.0
+	var mz := -26.0
+	var my0 := 8.0
+	var mh := 52.0
+	var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
+	for c in corners:
+		_add_beam(st, Vector3(mx + c.x * 3.6, my0, mz + c.y * 3.6), Vector3(mx + c.x * 0.9, my0 + mh, mz + c.y * 0.9), 0.62, steel_red)
+	for lvl in [14.0, 28.0, 40.0, 50.0]:
+		var w := lerpf(3.6, 0.9, lvl / mh)
+		for ci in range(4):
+			var c0: Vector2 = corners[ci]; var c1: Vector2 = corners[(ci + 1) % 4]
+			_add_beam(st, Vector3(mx + c0.x * w, my0 + lvl, mz + c0.y * w), Vector3(mx + c1.x * w, my0 + lvl, mz + c1.y * w), 0.38, dome_w)
+	_add_cyl(st, _xf(Vector3(mx, my0 + 40.0, mz + 3.0), Vector3(90.0, 0.0, 0.0)), 3.2, 3.2, 1.5, 10, dome_w, true, true)
+	_add_cyl(st, _xf(Vector3(mx, my0 + mh + 2.2, mz)), 1.0, 1.0, 2.2, 8, Color(0.98, 0.16, 0.12), true)
+
+	_commit_mesh(root, st, _vcol_mat(0.50, 0.24), "ArchipelagoObservatoryMesh")
+	# Warm glowing aviation beacons on primary dome & mast apex
+	var beacon_mat := _emissive_mat(Color(1.0, 0.22, 0.14), 4.5)
+	for bpos in [Vector3(dx1, 53.6, dz1), Vector3(dx2, 39.6, dz2), Vector3(mx, my0 + mh + 3.6, mz)]:
+		var bm := MeshInstance3D.new()
+		var sp := SphereMesh.new()
+		sp.radius = 1.15
+		sp.height = 2.3
+		bm.mesh = sp
+		bm.material_override = beacon_mat
+		bm.position = bpos
+		bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bm)
+
+	# Tight per-element flight-sim colliders (zero invisible wall over helipad, full mast & plinth coverage)
+	_add_box_col(root, Vector3(0.0, -18.0, 0.0), Vector3(112.0, 52.0, 82.0))
+	_add_box_col(root, Vector3(4.0, 14.0, -6.0), Vector3(64.0, 12.0, 38.0))
+	_add_box_col(root, Vector3(dx1, 20.0, dz1), Vector3(42.0, 22.0, 42.0))
+	_add_box_col(root, Vector3(dx1, 41.0, dz1), Vector3(32.0, 22.0, 32.0))
+	_add_box_col(root, Vector3(dx2, 24.0, dz2), Vector3(26.0, 30.0, 26.0))
+	_add_box_col(root, Vector3(mx, my0 + mh * 0.5, mz), Vector3(7.5, mh + 4.0, 7.5))
+	return root
+
+# ==============================================================================
+# #20 LARGE DEEP-SPACE PARABOLIC SATELLITE DISH (TRACKING ARRAY LANDMARK)
+# ==============================================================================
+static func build_large_satellite_dish(
+	parent: Node3D,
+	pos: Vector3,
+	rot_y: float = 0.0,
+	dish_radius: float = 22.0,
+	elev_deg: float = 36.0,
+	include_bunker: bool = true
+) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SatelliteDish"
+	root.position = pos
+	root.rotation.y = rot_y
+	parent.add_child(root)
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var conc := Color(0.58, 0.59, 0.57)
+	var conc_dk := Color(0.36, 0.37, 0.36)
+	var dish_w := Color(0.94, 0.96, 0.98)
+	var dish_back := Color(0.68, 0.72, 0.76)
+	var steel := Color(0.46, 0.50, 0.55)
+	var accent_red := Color(0.84, 0.22, 0.16)
+	var glass := Color(0.14, 0.38, 0.52)
+
+	var scale_k: float = dish_radius / 22.0
+	var ped_h: float = 18.0 * scale_k
+	var ped_r: float = 7.2 * scale_k
+
+	# Deep 34m volcanic concrete foundation plinth (zero floating corners on steep island ridges)
+	_add_frustum(st, _xf(Vector3(0.0, -34.0, 0.0)), Vector2(ped_r * 3.4, ped_r * 3.4), Vector2(ped_r * 2.5, ped_r * 2.5), 37.5, conc_dk, conc)
+	# Heavy cylindrical concrete azimuth pedestal + turntable ring
+	_add_cyl(st, _xf(Vector3(0.0, 3.5 + ped_h * 0.5, 0.0)), ped_r * 1.12, ped_r * 0.92, ped_h, 16, conc, true, true)
+	_add_cyl(st, _xf(Vector3(0.0, 3.5 + ped_h + 1.4, 0.0)), ped_r * 1.05, ped_r * 1.05, 2.8, 16, steel, true, true)
+
+	# Structural Steel Elevation Yoke A-Frame
+	var pivot := Vector3(0.0, 3.5 + ped_h + 7.5 * scale_k, 0.0)
+	var yoke_w: float = 5.4 * scale_k
+	for sx in [-1.0, 1.0]:
+		_add_beam(st, Vector3(sx * yoke_w * 1.15, 3.5 + ped_h + 1.5, -2.5 * scale_k), Vector3(sx * yoke_w, pivot.y, 0.0), 1.05 * scale_k, steel)
+		_add_beam(st, Vector3(sx * yoke_w * 1.15, 3.5 + ped_h + 1.5, 2.5 * scale_k), Vector3(sx * yoke_w, pivot.y, 0.0), 1.05 * scale_k, steel)
+	_add_beam(st, Vector3(-yoke_w, pivot.y, 0.0), Vector3(yoke_w, pivot.y, 0.0), 1.2 * scale_k, steel)
+
+	# Tilted Parabolic Dish Transform (elev_deg above horizon, facing +Z local)
+	# Offset dish vertex +2.2*scale_k forward along dish +Z so elevation yoke stays cleanly behind the mirror
+	var dish_basis := Basis(Vector3.RIGHT, deg_to_rad(-elev_deg))
+	var yoke_xf := Transform3D(dish_basis, pivot)
+	var dish_origin := pivot + dish_basis * Vector3(0.0, 0.0, 2.2 * scale_k)
+	var dish_xf := Transform3D(dish_basis, dish_origin)
+
+	# Steel hub collar + counterweight housing cleanly behind the dish vertex
+	_add_cyl(st, yoke_xf * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, 0.0, 0.6 * scale_k)), 2.8 * scale_k, 3.2 * scale_k, 2.8 * scale_k, 12, steel, true, true)
+	_add_box(st, yoke_xf * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, -3.6 * scale_k)), Vector3(8.5 * scale_k, 6.2 * scale_k, 6.2 * scale_k), conc_dk, steel)
+
+	# True Multi-Ring Concave Paraboloid Bowl (both gleaming front reflective surface + truss back)
+	var segs := 20
+	var rings := 5
+	var depth_k: float = 0.24 * dish_radius
+	for ri in range(rings):
+		var f0 := float(ri) / float(rings)
+		var f1 := float(ri + 1) / float(rings)
+		var r0 := f0 * dish_radius
+		var r1 := f1 * dish_radius
+		var z0 := f0 * f0 * depth_k
+		var z1 := f1 * f1 * depth_k
+		var c_front := dish_w.lerp(Color(0.86, 0.90, 0.94), f1 * 0.35)
+		var c_back := dish_back.darkened(0.12 * f1)
+		for si in range(segs):
+			var a0 := float(si) * TAU / float(segs)
+			var a1 := float(si + 1) * TAU / float(segs)
+			var p00 := dish_xf * Vector3(cos(a0) * r0, sin(a0) * r0, z0)
+			var p01 := dish_xf * Vector3(cos(a1) * r0, sin(a1) * r0, z0)
+			var p10 := dish_xf * Vector3(cos(a0) * r1, sin(a0) * r1, z1)
+			var p11 := dish_xf * Vector3(cos(a1) * r1, sin(a1) * r1, z1)
+			# Front reflective face
+			_add_tri(st, p00, p10, p11, c_front)
+			if ri > 0:
+				_add_tri(st, p00, p11, p01, c_front)
+			# Back structural face (offset slightly -0.85m along dish -Z for solid thickness)
+			var back_off := dish_basis * Vector3(0.0, 0.0, -0.85 * scale_k)
+			_add_tri(st, p00 + back_off, p11 + back_off, p10 + back_off, c_back)
+			if ri > 0:
+				_add_tri(st, p00 + back_off, p01 + back_off, p11 + back_off, c_back)
+
+	# Structural Curved Radial Back Ribs (3 parabolic segments offset -1.45m behind mirror so zero bleed-through!)
+	var rib_fracs := [0.14, 0.44, 0.74, 0.99]
+	for si in range(0, segs, 2):
+		var a := float(si) * TAU / float(segs)
+		var ca := cos(a)
+		var sa := sin(a)
+		for r_i in range(rib_fracs.size() - 1):
+			var fa: float = rib_fracs[r_i]
+			var fb: float = rib_fracs[r_i + 1]
+			var p_a := dish_xf * Vector3(ca * dish_radius * fa, sa * dish_radius * fa, fa * fa * depth_k - 1.45 * scale_k)
+			var p_b := dish_xf * Vector3(ca * dish_radius * fb, sa * dish_radius * fb, fb * fb * depth_k - 1.45 * scale_k)
+			_add_beam(st, p_a, p_b, 0.50 * scale_k, steel)
+	for si in range(segs):
+		var a0 := float(si) * TAU / float(segs)
+		var a1 := float(si + 1) * TAU / float(segs)
+		var rim0 := dish_xf * Vector3(cos(a0) * dish_radius, sin(a0) * dish_radius, depth_k)
+		var rim1 := dish_xf * Vector3(cos(a1) * dish_radius, sin(a1) * dish_radius, depth_k)
+		_add_beam(st, rim0, rim1, 0.65 * scale_k, accent_red if (si % 4 == 0) else dish_back)
+
+	# Quadrupod Feed-Horn Receiver Struts + Focal Pod
+	var focal_pt := dish_xf * Vector3(0.0, 0.0, dish_radius * 0.78)
+	for fi in range(4):
+		var fa := float(fi) * TAU / 4.0 + PI * 0.25
+		var base_r := dish_radius * 0.66
+		var base_z := 0.66 * 0.66 * depth_k
+		var strut_base := dish_xf * Vector3(cos(fa) * base_r, sin(fa) * base_r, base_z)
+		_add_beam(st, strut_base, focal_pt, 0.52 * scale_k, steel)
+	_add_cyl(st, dish_xf * Transform3D(Basis(Vector3.RIGHT, PI * 0.5), Vector3(0.0, 0.0, dish_radius * 0.78)), 2.2 * scale_k, 1.5 * scale_k, 4.4 * scale_k, 10, accent_red, true, true)
+
+	# Optional Adjacent Dish Operations Bunker (tucked tightly beside pedestal on graded summit pad)
+	var bx := ped_r * 1.45 + 5.5
+	var bz := -ped_r * 0.55
+	if include_bunker:
+		_add_frustum(st, _xf(Vector3(bx, -22.0, bz)), Vector2(20.0, 16.0), Vector2(17.0, 13.0), 24.5, conc_dk, conc)
+		_add_box(st, _xf(Vector3(bx, 5.2, bz)), Vector3(15.5, 5.6, 11.5), conc, conc_dk)
+		_add_box(st, _xf(Vector3(bx, 5.8, bz + 5.9)), Vector3(9.5, 2.0, 0.5), glass)
+
+	_commit_mesh(root, st, _vcol_mat(0.48, 0.26), "SatelliteDishMesh")
+	# Glowing red aviation warning beacon at the feed-horn apex
+	var beacon_mat := _emissive_mat(Color(1.0, 0.22, 0.14), 4.2)
+	var bm := MeshInstance3D.new()
+	var sp := SphereMesh.new()
+	sp.radius = 0.95 * scale_k
+	sp.height = 1.9 * scale_k
+	bm.mesh = sp
+	bm.material_override = beacon_mat
+	bm.position = focal_pt + dish_basis * Vector3(0.0, 0.0, 2.8 * scale_k)
+	bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(bm)
+
+	# Tight per-element colliders (pedestal, full-width dish bowl, protruding feed-horn, and optional bunker)
+	_add_box_col(root, Vector3(0.0, -8.0 + ped_h * 0.5, 0.0), Vector3(ped_r * 2.6, 24.0 + ped_h, ped_r * 2.6))
+	_add_box_col(root, dish_origin + dish_basis * Vector3(0.0, 0.0, depth_k * 0.55), Vector3(dish_radius * 1.95, dish_radius * 1.55, dish_radius * 1.45))
+	_add_box_col(root, focal_pt, Vector3(5.5 * scale_k, 5.5 * scale_k, 6.5 * scale_k))
+	if include_bunker:
+		_add_box_col(root, Vector3(bx, -3.5, bz), Vector3(17.5, 23.0, 13.5))
+	return root

@@ -751,24 +751,52 @@ static func _build_archipelago() -> Node3D:
 		[120.0, 1720.0, 520.0, 165.0, false],
 	]
 
+	# Hero Landmark coordinates defined before heightmap so summit pads are smoothly graded into volcanic peaks
+	var obs_x := -145.0
+	var obs_z := 108.0
+	var dish_specs := [
+		# SW Island 3-Dish VLA Tracking Array (cohesive diagonal arc aimed across the archipelago)
+		{"x": -1480.0, "z": 680.0, "rot": 0.72, "rad": 24.0, "elev": 38.0, "bunker": true},
+		{"x": -1585.0, "z": 765.0, "rot": 0.72, "rad": 16.0, "elev": 42.0, "bunker": false},
+		{"x": -1375.0, "z": 595.0, "rot": 0.72, "rad": 16.0, "elev": 42.0, "bunker": false},
+		# NW High Peak Monumental 52m Listening Dish overlooking Team 2 Atoll Airbase
+		{"x": -1220.0, "z": -1380.0, "rot": 2.35, "rad": 26.0, "elev": 34.0, "bunker": true},
+		# NE Island Twin Telemetry Outpost overlooking the northern carrier group
+		{"x": 1280.0, "z": -1450.0, "rot": -2.25, "rad": 21.0, "elev": 36.0, "bunker": true},
+		{"x": 1185.0, "z": -1370.0, "rot": -2.25, "rad": 14.0, "elev": 44.0, "bunker": false},
+		# South Atoll Coastal Relay Dish overlooking the southern carrier corridor
+		{"x": 120.0, "z": 1720.0, "rot": 3.10, "rad": 18.0, "elev": 40.0, "bunker": true},
+	]
+	var eval_raw_h := func(wx: float, wz: float) -> float:
+		var n: float = noise.get_noise_2d(wx, wz)
+		var rh := -24.0
+		for isl in islands:
+			var dx: float = wx - float(isl[0])
+			var dz: float = wz - float(isl[1])
+			var d: float = sqrt(dx * dx + dz * dz) / float(isl[2])
+			if d < 1.35:
+				var falloff: float = pow(maxf(0.0, 1.0 - d * 0.78), 1.75)
+				var ih: float = -18.0 + falloff * (float(isl[3]) + n * 120.0)
+				if bool(isl[4]) and d < 0.34:
+					ih -= (0.34 - d) * 420.0
+				rh = maxf(rh, ih)
+		return rh
+	var summit_pads: Array = [
+		{"x": obs_x, "z": obs_z, "h": eval_raw_h.call(obs_x, obs_z) - 4.0, "inner": 62.0, "outer": 118.0},
+	]
+	for ds in dish_specs:
+		if bool(ds.bunker):
+			var px: float = float(ds.x)
+			var pz: float = float(ds.z)
+			summit_pads.append({"x": px, "z": pz, "h": eval_raw_h.call(px, pz) - 2.5, "inner": 30.0, "outer": 64.0})
+
 	var heights := PackedFloat32Array()
 	heights.resize(grid * grid)
 	for gz in range(grid):
 		var wz: float = -world_h * 0.5 + float(gz) / float(grid - 1) * world_h
 		for gx in range(grid):
 			var wx: float = -world_w * 0.5 + float(gx) / float(grid - 1) * world_w
-			var n: float = noise.get_noise_2d(wx, wz)
-			var h := -24.0
-			for isl in islands:
-				var dx: float = wx - float(isl[0])
-				var dz: float = wz - float(isl[1])
-				var d: float = sqrt(dx * dx + dz * dz) / float(isl[2])
-				if d < 1.35:
-					var falloff: float = pow(maxf(0.0, 1.0 - d * 0.78), 1.75)
-					var ih: float = -18.0 + falloff * (float(isl[3]) + n * 120.0)
-					if bool(isl[4]) and d < 0.34:
-						ih -= (0.34 - d) * 420.0
-					h = maxf(h, ih)
+			var h: float = eval_raw_h.call(wx, wz)
 			# Smoothly flatten SE Island Airbase plateau (including hangar/tower/tank apron at x=1615..1670)
 			var se_dx := maxf(0.0, absf(wx - 1585.0) - 125.0)
 			var se_dz := maxf(0.0, absf(wz - 820.0) - 340.0)
@@ -783,6 +811,14 @@ static func _build_archipelago() -> Node3D:
 			if nw_dist < 110.0:
 				var flat_nw := 1.0 - smoothstep(0.0, 110.0, nw_dist)
 				h = lerpf(h, 30.0, flat_nw * 0.99)
+			# Smoothly grade summit pads for the Caldera Rim Observatory and primary Satellite Dish outposts
+			for sp in summit_pads:
+				var sdx: float = wx - float(sp.x)
+				var sdz: float = wz - float(sp.z)
+				var sd: float = sqrt(sdx * sdx + sdz * sdz)
+				if sd < float(sp.outer):
+					var st_t: float = 1.0 - smoothstep(float(sp.inner), float(sp.outer), sd)
+					h = lerpf(h, float(sp.h), st_t * 0.96)
 			# Prevent shallow sandbar z-fighting coplanar with WaterPlane at y = 0.0
 			if absf(h) < 1.35:
 				h = -2.2 if h < 0.15 else 1.85
@@ -825,6 +861,19 @@ static func _build_archipelago() -> Node3D:
 		Color(0.56, 0.60, 0.65), -26.0,
 		"ArchipelagoBridge"
 	)
+
+	# Hero Landmark #1: Large Pacific Twin-Dome Volcanic Observatory perched on the graded SSW caldera rim crest
+	var obs_y: float = _sample_target_y(heights, grid, world_w, world_h, obs_x, obs_z, 18.0)
+	MapAssets.build_archipelago_observatory(root, Vector3(obs_x, obs_y + 1.0, obs_z), 0.25)
+
+	# Hero Landmark #2: Intentionally placed Deep-Space Satellite Dish Arrays crowning outer volcanic islands
+	var arch_keepouts: Array = [Vector3(obs_x, obs_z, 102.0)]
+	for ds in dish_specs:
+		var dx_pos: float = float(ds.x)
+		var dz_pos: float = float(ds.z)
+		var dy: float = _sample_target_y(heights, grid, world_w, world_h, dx_pos, dz_pos, 12.0)
+		MapAssets.build_large_satellite_dish(root, Vector3(dx_pos, dy + 0.5, dz_pos), float(ds.rot), float(ds.rad), float(ds.elev), bool(ds.bunker))
+		arch_keepouts.append(Vector3(dx_pos, dz_pos, 56.0 if bool(ds.bunker) else 44.0))
 
 	# SE Island Airbase (Team 1 Runway, facing North -Z)
 	var se_y: float = _sample_runway_max_height(heights, grid, world_w, world_h, 1550.0, 820.0, 44.0, 620.0, 45.5)
@@ -880,7 +929,8 @@ static func _build_archipelago() -> Node3D:
 			{"arch": "tropical_palm", "weight": 0.25, "min_h": 110.0, "max_h": 220.0},
 			{"arch": "broadleaf_oak", "weight": 0.22, "min_h": 18.0, "max_h": 110.0},
 			{"arch": "broadleaf_oak", "weight": 0.75, "min_h": 110.0, "max_h": 270.0},
-		]
+		],
+		arch_keepouts
 	)
 	return root
 
