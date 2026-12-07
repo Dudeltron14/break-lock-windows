@@ -7,9 +7,6 @@ __pycache__/
 /release/*.zip
 # Aleph captures contain restricted Google imagery; never publish them.
 /game/maps/
-/game/textures/stylized_city/palettes.gd
-/game/textures/stylized_city/palettes.json
-/game/textures/stylized_city/palettes.gd.uid
 .agents/
 *.tmp
 godot.bat
