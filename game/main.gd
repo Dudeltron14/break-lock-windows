@@ -1109,10 +1109,11 @@ func _set_kb_nav_focus_ring(active: bool) -> void:
             _menu_theme.set_color("font_focus_color", widget, fc)
 
 func _input(event: InputEvent) -> void:
-    if event is InputEventMouseMotion or event is InputEventMouseButton:
-        _set_kb_nav_focus_ring(false)
-    elif (event is InputEventKey and event.pressed) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
-        _set_kb_nav_focus_ring(true)
+    if not _is_in_active_flight():
+        if event is InputEventMouseMotion or event is InputEventMouseButton:
+            _set_kb_nav_focus_ring(false)
+        elif (event is InputEventKey and event.pressed) or (event is InputEventJoypadButton and event.pressed) or (event is InputEventJoypadMotion and absf(event.axis_value) > 0.5):
+            _set_kb_nav_focus_ring(true)
     if collection_screen and collection_screen.visible:
         if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed and not event.echo:
             _close_progression_screens()
@@ -1171,7 +1172,13 @@ func _input(event: InputEvent) -> void:
                     _request_wso_predator_release()
                 else:
                     wso_tgp_view = not wso_tgp_view
-                    _show_hud_toast("BELLY TGP / FLIR CAM" if wso_tgp_view else "REAR-SEAT WSO COCKPIT")
+                    if wso_tgp_view:
+                        var h_id := _local_host_id()
+                        if visuals.has(h_id) and is_instance_valid(visuals[h_id].get("node")):
+                            var pfwd: Vector3 = -visuals[h_id].node.global_basis.z
+                            wso_gimbal_yaw = atan2(-pfwd.x, -pfwd.z)
+                        wso_gimbal_pitch = deg_to_rad(-18.0)
+                    _show_hud_toast("STABILIZED BELLY TGP / FLIR GIMBAL" if wso_tgp_view else "REAR-SEAT WSO COCKPIT")
                 get_viewport().set_input_as_handled()
                 return
             elif (_kbm_event("WsoExitFpv", event) or (event is InputEventKey and event.keycode == KEY_E)) and _local_active_predator_id() > 0:
@@ -1248,7 +1255,7 @@ func _input(event: InputEvent) -> void:
         elif wso_tgp_view:
             var zoom_scale: float = [1.0, 0.42, 0.16][clampi(wso_tgp_zoom_idx, 0, 2)]
             wso_gimbal_yaw = wrapf(wso_gimbal_yaw - event.relative.x * 0.0032 * zoom_scale, -PI, PI)
-            wso_gimbal_pitch = clampf(wso_gimbal_pitch - event.relative.y * 0.0032 * zoom_scale, deg_to_rad(-85.0), deg_to_rad(15.0))
+            wso_gimbal_pitch = clampf(wso_gimbal_pitch - event.relative.y * 0.0032 * zoom_scale, deg_to_rad(-85.0), deg_to_rad(25.0))
         else:
             look_yaw = clampf(look_yaw - event.relative.x * mouse_look_sensitivity, deg_to_rad(-165.0), deg_to_rad(165.0))
             look_pitch = clampf(look_pitch - event.relative.y * mouse_look_sensitivity, deg_to_rad(-45.0), deg_to_rad(75.0))
@@ -5340,6 +5347,8 @@ func _process(delta: float) -> void:
     if cam_host_id > 0 and visuals.has(cam_host_id):
         if not cutscene_driving_cam:
             _follow_camera(visuals[cam_host_id].node, delta, cutscene_handoff)
+        if not is_dedicated and not flight_audio:
+            flight_audio = FlightAudio.create(self)
         if flight_audio:
             var visual: Dictionary = visuals[cam_host_id]
             var audio_active: bool = _is_in_active_flight() and not visual.get("destroyed", false) and not leaving
@@ -8325,8 +8334,8 @@ func _ensure_wso_visuals() -> void:
 
 func _wso_belly_world_aim(plane: Node3D) -> Dictionary:
     var origin: Vector3 = plane.global_position + plane.global_basis * Vector3(0.0, -1.65, 0.45)
-    # Aircraft-relative gimbal: pitches and rolls with the jet for visceral dogfight feel
-    var g_basis: Basis = plane.global_basis * Basis(Vector3.UP, wso_gimbal_yaw) * Basis(Vector3.RIGHT, wso_gimbal_pitch)
+    # Horizon-stabilized world-space gimbal (ATFLIR / Sniper pod): stays level regardless of pilot roll/pitch
+    var g_basis: Basis = Basis(Vector3.UP, wso_gimbal_yaw) * Basis(Vector3.RIGHT, clampf(wso_gimbal_pitch, deg_to_rad(-85.0), deg_to_rad(25.0)))
     var aim_dir: Vector3 = (-g_basis.z).normalized()
     # Find nearest hostile aircraft within 6.5 deg of gimbal boresight
     var best_tid: int = 0
@@ -8538,7 +8547,7 @@ func _server_apply_wso_input(wso_id: int, g_yaw: float, g_pitch: float, wpn_slot
                 _show_hud_toast("WSO FLARES DECOYED %d MISSILE%s (+%d)" % [dec_n, "" if dec_n == 1 else "S", dec_n * 50])
     if fire_edge:
         var origin: Vector3 = p_node.global_position + p_node.global_basis * Vector3(0.0, -1.65, 0.45)
-        var g_basis: Basis = p_node.global_basis * Basis(Vector3.UP, g_yaw) * Basis(Vector3.RIGHT, g_pitch)
+        var g_basis: Basis = Basis(Vector3.UP, g_yaw) * Basis(Vector3.RIGHT, clampf(g_pitch, deg_to_rad(-85.0), deg_to_rad(25.0)))
         var aim_dir: Vector3 = (-g_basis.z).normalized()
         combat_manager.fire_wso_weapon(wso_id, pilot_id, origin, aim_dir, p_state.velocity, players)
 
@@ -9186,7 +9195,8 @@ func _physics_process(delta: float) -> void:
             _set_controls(local_id, flight.x, flight.y, flight.z, power, has_radio, brake, boosting, is_raw_stick, gun_firing)
         elif not multiplayer.is_server():
             input_clock += delta
-            if input_clock >= 0.016:
+            var send_interval := 0.033 if multiplayer.multiplayer_peer is WebSocketMultiplayerPeer else 0.016
+            if input_clock >= send_interval:
                 input_clock = 0.0
                 var client_aim := Vector3.ZERO
                 if visuals.has(local_id) and is_instance_valid(visuals[local_id].get("node")):
