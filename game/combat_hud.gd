@@ -72,6 +72,31 @@ var sam_warning_active: bool = false
 var _aaa_warn_until: float = -10.0
 var _aaa_hit_until: float = -10.0
 var cutscene_hud_state: Dictionary = {} # {active, mode, title, beat_label, progress, ready_stamp, plane_label, can_cancel}
+var death_overlay_state: Dictionary = {} # {active, killer, weapon, respawn_rem}
+var _damage_arcs: Array[Dictionary] = [] # [{pos, started_at}]
+var _dmg_flash_until: float = -10.0
+var _radio_feed: Array[Dictionary] = [] # [{sender, text, is_radio, started_at}]
+var show_fps_counter: bool = false
+var local_ping_ms: int = -1
+var show_controls_help: bool = false
+var spectator_hud_state: Dictionary = {} # {active, target_name, target_plane}
+
+func trigger_damage_indicator(attacker_world_pos: Vector3) -> void:
+	_dmg_flash_until = maxf(_dmg_flash_until, time_elapsed + 0.28)
+	if attacker_world_pos != Vector3.ZERO:
+		_damage_arcs.append({"pos": attacker_world_pos, "started_at": time_elapsed})
+		while _damage_arcs.size() > 6:
+			_damage_arcs.pop_front()
+
+func push_radio_message(sender: String, text: String, is_radio: bool = false) -> void:
+	_radio_feed.append({
+		"sender": sender,
+		"text": text,
+		"is_radio": is_radio,
+		"started_at": time_elapsed,
+	})
+	while _radio_feed.size() > 5:
+		_radio_feed.pop_front()
 
 func trigger_aaa_warning(was_hit: bool = false) -> void:
 	_aaa_warn_until = maxf(_aaa_warn_until, time_elapsed + 1.8)
@@ -105,6 +130,11 @@ func reset_match_overlays() -> void:
 	_aaa_warn_until = -10.0
 	_aaa_hit_until = -10.0
 	cutscene_hud_state = {}
+	death_overlay_state = {}
+	spectator_hud_state = {}
+	_damage_arcs.clear()
+	_dmg_flash_until = -10.0
+	_radio_feed.clear()
 
 func push_streak_banner(title: String, subtitle: String, col: Color = Color("ffcf40"), duration: float = 4.0) -> void:
 	_streak_banner = {
@@ -1226,11 +1256,23 @@ func _draw() -> void:
 	var vp_size: Vector2 = get_viewport_rect().size
 	if vp_size.x <= 10.0 or vp_size.y <= 10.0:
 		return
+	if bool(spectator_hud_state.get("active", false)):
+		_draw_spectator_overlay(vp_size)
+		_draw_radio_feed(vp_size)
+		_draw_perf_badge(vp_size)
+		return
 	if wso_mode:
 		_draw_wso_hud(vp_size)
+		_draw_radio_feed(vp_size)
+		_draw_perf_badge(vp_size)
 		return
 	if bool(cutscene_hud_state.get("active", false)):
 		_draw_service_cutscene_hud(vp_size)
+		return
+	if bool(death_overlay_state.get("active", false)):
+		_draw_death_overlay(vp_size)
+		_draw_radio_feed(vp_size)
+		_draw_perf_badge(vp_size)
 		return
 	if not visuals_ref.has(local_id):
 		return
@@ -1270,6 +1312,11 @@ func _draw() -> void:
 			_draw_damage_widget(vp_size, vp_size.x * 0.5 + 220.0, b_layout, b_snap)
 			_draw_component_caution_strip(vp_size, 148.0 if _has_threat_warning(plane_pos) else 92.0, b_snap)
 		_draw_gear_indicator(vp_size)
+		_draw_damage_indicators(vp_size)
+		_draw_radio_feed(vp_size)
+		_draw_perf_badge(vp_size)
+		if show_controls_help:
+			_draw_controls_cheat_sheet(vp_size)
 		return
 
 	if not first_person:
@@ -3309,6 +3356,13 @@ func _draw_awacs_and_streak_overlays(plane_pos: Vector3, _plane_basis: Basis, vp
 	# 0b. Base AAA Flak Warning + Red Edge Hit Flash
 	top_y = _draw_aaa_warning_overlay(vp_size, top_y)
 
+	# 0c. Directional Incoming-Damage Arcs + Red Hit Edge Vignette
+	_draw_damage_indicators(vp_size)
+	_draw_radio_feed(vp_size)
+	_draw_perf_badge(vp_size)
+	if show_controls_help:
+		_draw_controls_cheat_sheet(vp_size)
+
 	# 1. Animated Killstreak / Ace Bounty Banner
 	if not _streak_banner.is_empty():
 		var age: float = time_elapsed - float(_streak_banner.get("started_at", 0.0))
@@ -3480,3 +3534,137 @@ func _draw_service_cutscene_hud(vp_size: Vector2) -> void:
 		draw_rect(srect, gold, false, 2.5)
 		draw_string(font, srect.position + Vector2(0.0, 30.0), "ARMED & READY!", HORIZONTAL_ALIGNMENT_CENTER, sw, 22, gold)
 		draw_string(font, srect.position + Vector2(0.0, 52.0), "HULL, FUEL & ORDNANCE 100%", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, Color(0.45, 1.0, 0.72, pop_s))
+
+func _draw_death_overlay(vp_size: Vector2) -> void:
+	var font := ThemeDB.fallback_font
+	var cx: float = vp_size.x * 0.5
+	var killer: String = str(death_overlay_state.get("killer", ""))
+	var weapon: String = str(death_overlay_state.get("weapon", ""))
+	var rem: float = maxf(0.0, float(death_overlay_state.get("respawn_rem", 0.0)))
+	var w := 420.0
+	var h := 74.0
+	var rect := Rect2(cx - w * 0.5, vp_size.y * 0.16, w, h)
+	draw_rect(rect, Color(0.14, 0.02, 0.025, 0.90))
+	draw_rect(rect, Color(1.0, 0.30, 0.24, 0.95), false, 2.0)
+	var title := "AIRCRAFT DESTROYED"
+	var sub := "CRASHED"
+	if not killer.is_empty():
+		title = "SHOT DOWN BY %s" % killer.to_upper()
+		sub = "WEAPON: %s" % (weapon.to_upper() if not weapon.is_empty() else "COMBAT")
+	elif not weapon.is_empty() and weapon.to_lower() != "crash":
+		title = "SHOT DOWN BY %s" % weapon.to_upper()
+		sub = "AIR DEFENSE FIRE"
+	draw_string(font, rect.position + Vector2(0.0, 24.0), title, HORIZONTAL_ALIGNMENT_CENTER, w, 16, Color(1.0, 0.38, 0.30))
+	draw_string(font, rect.position + Vector2(0.0, 44.0), sub, HORIZONTAL_ALIGNMENT_CENTER, w, 12, Color(0.96, 0.88, 0.78))
+	draw_string(font, rect.position + Vector2(0.0, 64.0), "RESPAWNING IN %.1fs..." % rem, HORIZONTAL_ALIGNMENT_CENTER, w, 11, Color(0.65, 0.88, 1.0))
+
+func _draw_damage_indicators(vp_size: Vector2) -> void:
+	# Subtle red edge vignette on aircraft-vs-aircraft hit
+	if time_elapsed < _dmg_flash_until:
+		var fa: float = clampf((_dmg_flash_until - time_elapsed) / 0.28, 0.0, 1.0) * 0.32
+		var e_col := Color(1.0, 0.14, 0.12, fa)
+		var bw := 22.0
+		draw_rect(Rect2(0, 0, vp_size.x, bw), e_col)
+		draw_rect(Rect2(0, vp_size.y - bw, vp_size.x, bw), e_col)
+		draw_rect(Rect2(0, bw, bw, vp_size.y - bw * 2.0), e_col)
+		draw_rect(Rect2(vp_size.x - bw, bw, bw, vp_size.y - bw * 2.0), e_col)
+	if _damage_arcs.is_empty() or not is_instance_valid(camera_ref):
+		return
+	var center := vp_size * 0.5
+	var rad := minf(vp_size.x, vp_size.y) * 0.14
+	var i := _damage_arcs.size() - 1
+	while i >= 0:
+		var d: Dictionary = _damage_arcs[i]
+		var age: float = time_elapsed - float(d.get("started_at", 0.0))
+		if age < 0.0 or age > 0.85:
+			_damage_arcs.remove_at(i)
+		else:
+			var alpha: float = clampf(1.0 - age / 0.85, 0.0, 1.0)
+			var to_att_w: Vector3 = Vector3(d.get("pos", Vector3.ZERO)) - camera_ref.global_position
+			var local_dir: Vector3 = camera_ref.global_basis.inverse() * to_att_w
+			# Screen angle: +X right, -Z forward (up on screen = -PI/2)
+			var ang: float = atan2(local_dir.x, -local_dir.z) - PI * 0.5
+			var col := Color(1.0, 0.22, 0.16, alpha * 0.92)
+			draw_arc(center, rad, ang - 0.26, ang + 0.26, 10, col, 4.0, true)
+			var tip := center + Vector2(cos(ang), sin(ang)) * (rad + 10.0)
+			var lpt := center + Vector2(cos(ang - 0.14), sin(ang - 0.14)) * (rad + 1.0)
+			var rpt := center + Vector2(cos(ang + 0.14), sin(ang + 0.14)) * (rad + 1.0)
+			draw_colored_polygon(PackedVector2Array([tip, lpt, rpt]), col)
+		i -= 1
+
+func _draw_radio_feed(vp_size: Vector2) -> void:
+	if _radio_feed.is_empty():
+		return
+	var font := ThemeDB.fallback_font
+	var base_y: float = vp_size.y - 210.0
+	var idx := 0
+	var i := _radio_feed.size() - 1
+	while i >= 0:
+		var item: Dictionary = _radio_feed[i]
+		var age: float = time_elapsed - float(item.get("started_at", 0.0))
+		if age < 0.0 or age > 7.5:
+			_radio_feed.remove_at(i)
+		else:
+			var a: float = clampf((7.5 - age) / 1.2, 0.0, 1.0)
+			var is_rad: bool = bool(item.get("is_radio", false))
+			var sender: String = str(item.get("sender", ""))
+			var txt: String = str(item.get("text", ""))
+			var line := "[RADIO] %s: %s" % [sender, txt] if is_rad else "%s: %s" % [sender, txt]
+			var y: float = base_y - float(idx) * 20.0
+			draw_rect(Rect2(16.0, y - 13.0, minf(420.0, float(line.length()) * 7.2 + 16.0), 18.0), Color(0.015, 0.04, 0.065, 0.65 * a))
+			var col := Color(0.42, 1.0, 0.72, a) if is_rad else Color(0.88, 0.95, 1.0, a)
+			draw_string(font, Vector2(22.0, y), line, HORIZONTAL_ALIGNMENT_LEFT, 410.0, 11, col)
+			idx += 1
+		i -= 1
+
+func _draw_perf_badge(vp_size: Vector2) -> void:
+	if not show_fps_counter:
+		return
+	var font := ThemeDB.fallback_font
+	var fps_val := Engine.get_frames_per_second()
+	var txt := "FPS %d" % fps_val
+	if local_ping_ms >= 0:
+		txt += "  ·  %dms" % local_ping_ms
+	var w := 132.0 if local_ping_ms >= 0 else 76.0
+	var rect := Rect2(vp_size.x - w - 16.0, 12.0, w, 22.0)
+	draw_rect(rect, Color(0.015, 0.04, 0.07, 0.78))
+	draw_rect(rect, Color(0.28, 0.72, 0.90, 0.65), false, 1.2)
+	var col := Color("55e8a0") if fps_val >= 55 else (Color("ffcf40") if fps_val >= 30 else Color("ff5555"))
+	draw_string(font, rect.position + Vector2(0.0, 15.0), txt, HORIZONTAL_ALIGNMENT_CENTER, w, 11, col)
+
+func _draw_controls_cheat_sheet(vp_size: Vector2) -> void:
+	var font := ThemeDB.fallback_font
+	var w := 460.0
+	var h := 164.0
+	var rect := Rect2((vp_size.x - w) * 0.5, vp_size.y * 0.14, w, h)
+	draw_rect(rect, Color(0.015, 0.04, 0.072, 0.90))
+	draw_rect(rect, Color("efc87f"), false, 1.6)
+	draw_string(font, rect.position + Vector2(0.0, 20.0), "FLIGHT CONTROLS CHEAT-SHEET  ·  PRESS [H] TO HIDE", HORIZONTAL_ALIGNMENT_CENTER, w, 12, Color("ffdf80"))
+	var lines := [
+		["[MOUSE] / [W S A D]", "Pitch, Yaw & Roll"],
+		["[R] / [C]  ·  [SHIFT] / [CTRL]", "Throttle · Boost · Airbrake/Brakes"],
+		["[LMB] / [RMB]  ·  [1 2 F]", "Guns · Missiles · Cycle Weapon"],
+		["[X]  ·  [G]  ·  [T]", "Flares · Landing Gear · Reload"],
+		["[V]  ·  [ALT]  ·  [TAB]", "Cockpit/Chase · Free-Look · Scoreboard"],
+		["[ENTER]  ·  [F1–F4]  ·  [ESC]", "Squadron Chat · Radio · Pause / Swap Jet"],
+	]
+	for i in range(lines.size()):
+		var y: float = rect.position.y + 44.0 + float(i) * 19.0
+		draw_string(font, Vector2(rect.position.x + 16.0, y), lines[i][0], HORIZONTAL_ALIGNMENT_LEFT, 210.0, 11, Color("8bd9ff"))
+		draw_string(font, Vector2(rect.position.x + 230.0, y), lines[i][1], HORIZONTAL_ALIGNMENT_LEFT, 218.0, 11, Color("f4f1e7"))
+
+func _draw_spectator_overlay(vp_size: Vector2) -> void:
+	var font := ThemeDB.fallback_font
+	var cx: float = vp_size.x * 0.5
+	var t_name: String = str(spectator_hud_state.get("target_name", "LIVE CAM"))
+	var t_plane: String = str(spectator_hud_state.get("target_plane", ""))
+	var w := 420.0
+	var h := 52.0
+	var rect := Rect2(cx - w * 0.5, 22.0, w, h)
+	draw_rect(rect, Color(0.015, 0.045, 0.075, 0.88))
+	draw_rect(rect, Color("8bd9ff"), false, 1.8)
+	var title := "SPECTATING: %s" % t_name.to_upper()
+	if not t_plane.is_empty():
+		title += "  (%s)" % t_plane.to_upper()
+	draw_string(font, rect.position + Vector2(0.0, 21.0), title, HORIZONTAL_ALIGNMENT_CENTER, w, 13, Color("ffdf80"))
+	draw_string(font, rect.position + Vector2(0.0, 41.0), "[LMB / RMB] OR [A / D] CYCLE PILOT  ·  [ESC] MENU", HORIZONTAL_ALIGNMENT_CENTER, w, 10, Color("9cd6ff"))

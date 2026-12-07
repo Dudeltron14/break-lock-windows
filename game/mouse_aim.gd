@@ -7,6 +7,7 @@ var virtual_cursor := Vector2.ZERO
 var cursor_initialized := false
 var last_viewport_size := Vector2.ZERO
 var sensitivity := 1.0
+var invert_y := false
 var aim_dir := Vector3.FORWARD
 var cursor_world_pos := Vector3.FORWARD * CONVERGENCE_DISTANCE
 var instructor_state: Dictionary = {}
@@ -46,7 +47,8 @@ func handle_mouse_motion(relative: Vector2, viewport_size: Vector2 = Vector2.ZER
 			virtual_cursor = new_center + (virtual_cursor - old_center)
 			last_viewport_size = viewport_size
 	
-	virtual_cursor += relative * sensitivity
+	var rel := Vector2(relative.x, -relative.y if invert_y else relative.y)
+	virtual_cursor += rel * sensitivity
 	
 	if viewport_size.x > 0.0 and viewport_size.y > 0.0:
 		var center := viewport_size * 0.5

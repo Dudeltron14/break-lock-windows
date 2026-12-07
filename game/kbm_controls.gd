@@ -90,9 +90,17 @@ const DEFAULT_BINDINGS := {
 
 var settings_path: String = SETTINGS_PATH
 var bindings: Dictionary = {}
+var mouse_aim_sensitivity: float = 1.0
+var mouse_look_sensitivity: float = 1.0
+var mouse_invert_y: bool = false
 var waiting_for: String = ""
 var _action_buttons: Dictionary = {}
 var _hint_label: Label
+var _aim_sens_slider: HSlider
+var _aim_sens_val: Label
+var _look_sens_slider: HSlider
+var _look_sens_val: Label
+var _invert_y_check: CheckButton
 
 func _ready() -> void:
 	bindings = _default_bindings()
@@ -160,6 +168,9 @@ func set_binding(action: String, kind: String, code: int, save: bool = true) -> 
 func reset_defaults(save: bool = true) -> void:
 	waiting_for = ""
 	bindings = _default_bindings()
+	mouse_aim_sensitivity = 1.0
+	mouse_look_sensitivity = 1.0
+	mouse_invert_y = false
 	if save:
 		_save_bindings()
 	_refresh_labels()
@@ -228,6 +239,100 @@ func _build_ui() -> void:
 	list.add_theme_constant_override("separation", 6)
 	scroll.add_child(list)
 
+	# Mouse Aim & Free-Look Sensitivity + Invert Y-Axis
+	var mouse_hdr := Label.new()
+	mouse_hdr.text = "MOUSE AIM & CAMERA"
+	mouse_hdr.add_theme_font_size_override("font_size", 13)
+	mouse_hdr.add_theme_color_override("font_color", Color("efc87f"))
+	list.add_child(mouse_hdr)
+
+	var aim_row := HBoxContainer.new()
+	aim_row.name = "Row_MouseAimSensitivity"
+	aim_row.custom_minimum_size.y = 30
+	aim_row.add_theme_constant_override("separation", 12)
+	list.add_child(aim_row)
+	var aim_lbl := Label.new()
+	aim_lbl.text = "MOUSE AIM SENSITIVITY"
+	aim_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	aim_lbl.add_theme_font_size_override("font_size", 13)
+	aim_lbl.add_theme_color_override("font_color", Color("fff9ed"))
+	aim_row.add_child(aim_lbl)
+	_aim_sens_slider = HSlider.new()
+	_aim_sens_slider.name = "MouseAimSensitivitySlider"
+	_aim_sens_slider.min_value = 0.25
+	_aim_sens_slider.max_value = 2.50
+	_aim_sens_slider.step = 0.05
+	_aim_sens_slider.value = mouse_aim_sensitivity
+	_aim_sens_slider.custom_minimum_size = Vector2(150, 24)
+	aim_row.add_child(_aim_sens_slider)
+	_aim_sens_val = Label.new()
+	_aim_sens_val.custom_minimum_size = Vector2(54, 0)
+	_aim_sens_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_aim_sens_val.add_theme_font_size_override("font_size", 13)
+	_aim_sens_val.add_theme_color_override("font_color", Color("9cd6ff"))
+	aim_row.add_child(_aim_sens_val)
+	_aim_sens_slider.value_changed.connect(func(v: float):
+		mouse_aim_sensitivity = clampf(v, 0.25, 2.50)
+		_refresh_mouse_ui()
+		_save_bindings()
+		bindings_changed.emit()
+	)
+
+	var look_row := HBoxContainer.new()
+	look_row.name = "Row_MouseLookSensitivity"
+	look_row.custom_minimum_size.y = 30
+	look_row.add_theme_constant_override("separation", 12)
+	list.add_child(look_row)
+	var look_lbl := Label.new()
+	look_lbl.text = "FREE-LOOK / WSO SENSITIVITY"
+	look_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	look_lbl.add_theme_font_size_override("font_size", 13)
+	look_lbl.add_theme_color_override("font_color", Color("fff9ed"))
+	look_row.add_child(look_lbl)
+	_look_sens_slider = HSlider.new()
+	_look_sens_slider.name = "MouseLookSensitivitySlider"
+	_look_sens_slider.min_value = 0.25
+	_look_sens_slider.max_value = 2.50
+	_look_sens_slider.step = 0.05
+	_look_sens_slider.value = mouse_look_sensitivity
+	_look_sens_slider.custom_minimum_size = Vector2(150, 24)
+	look_row.add_child(_look_sens_slider)
+	_look_sens_val = Label.new()
+	_look_sens_val.custom_minimum_size = Vector2(54, 0)
+	_look_sens_val.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_look_sens_val.add_theme_font_size_override("font_size", 13)
+	_look_sens_val.add_theme_color_override("font_color", Color("9cd6ff"))
+	look_row.add_child(_look_sens_val)
+	_look_sens_slider.value_changed.connect(func(v: float):
+		mouse_look_sensitivity = clampf(v, 0.25, 2.50)
+		_refresh_mouse_ui()
+		_save_bindings()
+		bindings_changed.emit()
+	)
+
+	var inv_row := HBoxContainer.new()
+	inv_row.name = "Row_MouseInvertY"
+	inv_row.custom_minimum_size.y = 30
+	inv_row.add_theme_constant_override("separation", 12)
+	list.add_child(inv_row)
+	var inv_lbl := Label.new()
+	inv_lbl.text = "INVERT MOUSE Y-AXIS (PITCH)"
+	inv_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inv_lbl.add_theme_font_size_override("font_size", 13)
+	inv_lbl.add_theme_color_override("font_color", Color("fff9ed"))
+	inv_row.add_child(inv_lbl)
+	_invert_y_check = CheckButton.new()
+	_invert_y_check.name = "MouseInvertYCheck"
+	_invert_y_check.button_pressed = mouse_invert_y
+	_invert_y_check.text = "INVERTED" if mouse_invert_y else "NORMAL"
+	_invert_y_check.toggled.connect(func(on: bool):
+		mouse_invert_y = on
+		_refresh_mouse_ui()
+		_save_bindings()
+		bindings_changed.emit()
+	)
+	inv_row.add_child(_invert_y_check)
+
 	for sec in SECTIONS:
 		var hdr := Label.new()
 		hdr.text = str(sec.title)
@@ -285,7 +390,21 @@ func _begin_rebind(action: String) -> void:
 		_hint_label.text = "PRESS ANY KEY OR MOUSE BUTTON FOR %s (ESC TO CANCEL)..." % str(ACTION_LABELS.get(action, action))
 	_refresh_labels()
 
+func _refresh_mouse_ui() -> void:
+	if is_instance_valid(_aim_sens_slider):
+		_aim_sens_slider.set_value_no_signal(mouse_aim_sensitivity)
+	if is_instance_valid(_aim_sens_val):
+		_aim_sens_val.text = "%d%%" % roundi(mouse_aim_sensitivity * 100.0)
+	if is_instance_valid(_look_sens_slider):
+		_look_sens_slider.set_value_no_signal(mouse_look_sensitivity)
+	if is_instance_valid(_look_sens_val):
+		_look_sens_val.text = "%d%%" % roundi(mouse_look_sensitivity * 100.0)
+	if is_instance_valid(_invert_y_check):
+		_invert_y_check.set_pressed_no_signal(mouse_invert_y)
+		_invert_y_check.text = "INVERTED" if mouse_invert_y else "NORMAL"
+
 func _refresh_labels() -> void:
+	_refresh_mouse_ui()
 	for action in _action_buttons:
 		var btn: Button = _action_buttons[action]
 		if not is_instance_valid(btn):
@@ -319,7 +438,13 @@ func _input(event: InputEvent) -> void:
 func _save_bindings() -> void:
 	var file := FileAccess.open(settings_path, FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"version": 3, "bindings": bindings}, "  "))
+		file.store_string(JSON.stringify({
+			"version": 4,
+			"bindings": bindings,
+			"mouse_aim_sensitivity": mouse_aim_sensitivity,
+			"mouse_look_sensitivity": mouse_look_sensitivity,
+			"mouse_invert_y": mouse_invert_y,
+		}, "  "))
 
 func _load_bindings() -> void:
 	if not FileAccess.file_exists(settings_path):
@@ -328,6 +453,9 @@ func _load_bindings() -> void:
 	if not (parsed is Dictionary):
 		return
 	var saved_ver: int = int(parsed.get("version", 1))
+	mouse_aim_sensitivity = clampf(float(parsed.get("mouse_aim_sensitivity", 1.0)), 0.25, 2.50)
+	mouse_look_sensitivity = clampf(float(parsed.get("mouse_look_sensitivity", 1.0)), 0.25, 2.50)
+	mouse_invert_y = bool(parsed.get("mouse_invert_y", false))
 	var saved = parsed.get("bindings", parsed)
 	if not (saved is Dictionary):
 		return

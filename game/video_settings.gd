@@ -68,10 +68,17 @@ var _fov_slider: HSlider
 var _fov_val_label: Label
 var _vol_slider: HSlider
 var _vol_val_label: Label
+var _eng_vol_slider: HSlider
+var _eng_vol_label: Label
+var _wpn_vol_slider: HSlider
+var _wpn_vol_label: Label
+var _warn_vol_slider: HSlider
+var _warn_vol_label: Label
 var _shadows_chk: CheckBox
 var _ssr_chk: CheckBox
 var _volfog_chk: CheckBox
 var _bloom_chk: CheckBox
+var _fps_chk: CheckBox
 var _aspect_chk: CheckBox
 var _status_label: Label
 var _updating_ui: bool = false
@@ -92,10 +99,14 @@ static func _default_settings() -> Dictionary:
 		"render_scale_idx": 2, # 100%
 		"fov": 78.0,
 		"master_volume": 100.0,
+		"engine_volume": 100.0,
+		"weapons_volume": 100.0,
+		"warnings_volume": 100.0,
 		"shadows": true,
 		"ssr": true,
 		"volumetric_fog": true,
 		"bloom": true,
+		"show_fps": false,
 	}
 
 func _ready() -> void:
@@ -257,6 +268,52 @@ func _build_ui() -> void:
 	_vol_val_label.add_theme_color_override("font_color", Color("fff9ed"))
 	vol_row.add_child(_vol_val_label)
 
+	var mix_defs := [
+		["ENGINE VOLUME", "engine_volume", "EngineVolumeSlider"],
+		["WEAPONS & SFX", "weapons_volume", "WeaponsVolumeSlider"],
+		["WARNINGS & RWR", "warnings_volume", "WarningsVolumeSlider"],
+	]
+	for md in mix_defs:
+		var mrow := HBoxContainer.new()
+		mrow.add_theme_constant_override("separation", 12)
+		add_child(mrow)
+		var mlbl := Label.new()
+		mlbl.text = md[0]
+		mlbl.custom_minimum_size.x = 200
+		mlbl.add_theme_font_size_override("font_size", 13)
+		mlbl.add_theme_color_override("font_color", Color("cfe2f2"))
+		mrow.add_child(mlbl)
+		var msl := HSlider.new()
+		msl.name = md[2]
+		msl.min_value = 0.0
+		msl.max_value = 100.0
+		msl.step = 1.0
+		msl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var mval := Label.new()
+		mval.custom_minimum_size.x = 46
+		mval.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		mval.add_theme_font_size_override("font_size", 13)
+		mval.add_theme_color_override("font_color", Color("fff9ed"))
+		var key_s: String = md[1]
+		msl.value_changed.connect(func(v: float):
+			mval.text = "MUTE" if v <= 0.5 else ("%d%%" % int(roundf(v)))
+			if _updating_ui:
+				return
+			settings[key_s] = v
+			apply_settings(true)
+		)
+		mrow.add_child(msl)
+		mrow.add_child(mval)
+		if key_s == "engine_volume":
+			_eng_vol_slider = msl
+			_eng_vol_label = mval
+		elif key_s == "weapons_volume":
+			_wpn_vol_slider = msl
+			_wpn_vol_label = mval
+		else:
+			_warn_vol_slider = msl
+			_warn_vol_label = mval
+
 	_shadows_chk = CheckBox.new()
 	_shadows_chk.name = "Shadows"
 	_shadows_chk.text = "Dynamic Directional Sun Shadows & Cockpit SSAO"
@@ -304,6 +361,18 @@ func _build_ui() -> void:
 		apply_settings(true)
 	)
 	add_child(_bloom_chk)
+
+	_fps_chk = CheckBox.new()
+	_fps_chk.name = "ShowFps"
+	_fps_chk.text = "Show In-Flight FPS & Ping Overlay"
+	_fps_chk.add_theme_font_size_override("font_size", 13)
+	_fps_chk.toggled.connect(func(on: bool):
+		if _updating_ui:
+			return
+		settings["show_fps"] = on
+		apply_settings(true)
+	)
+	add_child(_fps_chk)
 
 	_status_label = Label.new()
 	_status_label.text = ""
@@ -410,6 +479,14 @@ func _sync_ui_from_settings() -> void:
 		_vol_slider.value = vol_val
 		if _vol_val_label:
 			_vol_val_label.text = "MUTE" if vol_val <= 0.5 else ("%d%%" % int(roundf(vol_val)))
+	for pair in [[_eng_vol_slider, _eng_vol_label, "engine_volume"], [_wpn_vol_slider, _wpn_vol_label, "weapons_volume"], [_warn_vol_slider, _warn_vol_label, "warnings_volume"]]:
+		var sl: HSlider = pair[0]
+		var lb: Label = pair[1]
+		if sl:
+			var vv := clampf(float(settings.get(pair[2], 100.0)), 0.0, 100.0)
+			sl.value = vv
+			if lb:
+				lb.text = "MUTE" if vv <= 0.5 else ("%d%%" % int(roundf(vv)))
 	_shadows_chk.button_pressed = bool(settings.get("shadows", true))
 	if _ssr_chk:
 		_ssr_chk.button_pressed = bool(settings.get("ssr", true))
@@ -417,6 +494,8 @@ func _sync_ui_from_settings() -> void:
 		_volfog_chk.button_pressed = bool(settings.get("volumetric_fog", true))
 	if _bloom_chk:
 		_bloom_chk.button_pressed = bool(settings.get("bloom", true))
+	if _fps_chk:
+		_fps_chk.button_pressed = bool(settings.get("show_fps", false))
 	_updating_ui = false
 
 func _on_window_resized() -> void:
@@ -446,14 +525,12 @@ func apply_settings(save: bool = true) -> void:
 	var fixed_aspect := bool(settings.get("fixed_aspect", true))
 	var res: Dictionary = RESOLUTIONS[clampi(int(settings.get("resolution_idx", 1)), 0, RESOLUTIONS.size() - 1)]
 
-	# Engine FPS cap & Master Audio volume
+	# Engine FPS cap & Audio mixer buses (Master, Engines, Weapons, Warnings)
 	Engine.max_fps = maxi(0, int(settings.get("fps_cap", 0)))
-	var vol_pct := clampf(float(settings.get("master_volume", 100.0)), 0.0, 100.0)
-	var master_idx := AudioServer.get_bus_index("Master")
-	if master_idx >= 0:
-		AudioServer.set_bus_mute(master_idx, vol_pct <= 0.5)
-		if vol_pct > 0.5:
-			AudioServer.set_bus_volume_db(master_idx, linear_to_db(vol_pct / 100.0))
+	_apply_bus_volume("Master", float(settings.get("master_volume", 100.0)), false)
+	_apply_bus_volume("Engines", float(settings.get("engine_volume", 100.0)), true)
+	_apply_bus_volume("Weapons", float(settings.get("weapons_volume", 100.0)), true)
+	_apply_bus_volume("Warnings", float(settings.get("warnings_volume", 100.0)), true)
 
 	# Viewport MSAA, 3D scale & aspect lock
 	var vp := get_viewport()
@@ -482,6 +559,19 @@ func apply_settings(save: bool = true) -> void:
 				" · %dx%d" % [int(res.w), int(res.h)] if mode_id == "windowed" else ""
 			]
 	settings_applied.emit(settings.duplicate())
+
+static func _apply_bus_volume(bus_name: String, pct: float, create_if_missing: bool = true) -> void:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx < 0 and create_if_missing:
+		AudioServer.add_bus()
+		idx = AudioServer.bus_count - 1
+		AudioServer.set_bus_name(idx, bus_name)
+		AudioServer.set_bus_send(idx, "Master")
+	if idx >= 0:
+		var clamped := clampf(pct, 0.0, 100.0)
+		AudioServer.set_bus_mute(idx, clamped <= 0.5)
+		if clamped > 0.5:
+			AudioServer.set_bus_volume_db(idx, linear_to_db(clamped / 100.0))
 
 static func load_saved_settings(path: String = SETTINGS_PATH) -> Dictionary:
 	var loaded := _default_settings()

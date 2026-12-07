@@ -18,6 +18,9 @@ var _thumb_cache: Dictionary = {}
 var _result_label: Label
 var _subtitle_label: Label
 var _stats_row: HBoxContainer
+var _leaderboard_panel: PanelContainer
+var _team_score_label: Label
+var _leaderboard_rows: VBoxContainer
 var _skins_grid: GridContainer
 var _footer_hint: Label
 var _btn_primary: Button
@@ -86,6 +89,36 @@ func _build_ui() -> void:
 	_stats_row = HBoxContainer.new()
 	_stats_row.add_theme_constant_override("separation", 10)
 	root.add_child(_stats_row)
+
+	# Final Match Leaderboard & Team Score Panel
+	_leaderboard_panel = PanelContainer.new()
+	_leaderboard_panel.name = "FinalLeaderboardPanel"
+	_leaderboard_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.03, 0.06, 0.10, 0.94), Color(0.28, 0.48, 0.65, 0.65), 1, 6, 10))
+	root.add_child(_leaderboard_panel)
+	var lb_vb := VBoxContainer.new()
+	lb_vb.add_theme_constant_override("separation", 6)
+	_leaderboard_panel.add_child(lb_vb)
+	var lb_hdr := HBoxContainer.new()
+	lb_vb.add_child(lb_hdr)
+	var lb_title := Label.new()
+	lb_title.text = "FINAL MATCH LEADERBOARD"
+	lb_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lb_title.add_theme_font_size_override("font_size", 14)
+	lb_title.add_theme_color_override("font_color", Color("efd19a"))
+	lb_hdr.add_child(lb_title)
+	_team_score_label = Label.new()
+	_team_score_label.name = "TeamScoreLabel"
+	_team_score_label.add_theme_font_size_override("font_size", 14)
+	_team_score_label.add_theme_color_override("font_color", Color("8bd9ff"))
+	lb_hdr.add_child(_team_score_label)
+	var lb_scroll := ScrollContainer.new()
+	lb_scroll.custom_minimum_size.y = 110
+	lb_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	lb_vb.add_child(lb_scroll)
+	_leaderboard_rows = VBoxContainer.new()
+	_leaderboard_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_leaderboard_rows.add_theme_constant_override("separation", 3)
+	lb_scroll.add_child(_leaderboard_rows)
 
 	# Section Title for Skin Journey
 	var journey_lbl := Label.new()
@@ -215,6 +248,60 @@ func show_summary(
 		l_key.add_theme_color_override("font_color", Color("9bb4c8"))
 		vb.add_child(l_key)
 		_stats_row.add_child(pc)
+
+	# Populate Final Leaderboard & Team Scores
+	if is_instance_valid(_leaderboard_rows):
+		for c in _leaderboard_rows.get_children():
+			_leaderboard_rows.remove_child(c)
+			c.queue_free()
+		var entries: Array = summary.get("entries", [])
+		var team_scores: Dictionary = summary.get("team_scores", {})
+		var win_team: int = int(summary.get("win_team", 0))
+		var local_pid: int = int(summary.get("local_id", 0))
+		if _team_score_label:
+			if not team_scores.is_empty():
+				var b_sc: int = int(team_scores.get(1, 0))
+				var r_sc: int = int(team_scores.get(2, 0))
+				var w_tag := "  ·  BLUE WINS" if win_team == 1 else ("  ·  RED WINS" if win_team == 2 else "")
+				_team_score_label.text = "BLUE %d  —  %d RED%s" % [b_sc, r_sc, w_tag]
+				_team_score_label.visible = true
+			else:
+				_team_score_label.visible = false
+		_leaderboard_panel.visible = not entries.is_empty()
+		for idx in range(entries.size()):
+			var e: Dictionary = entries[idx]
+			var is_me: bool = (local_pid > 0 and int(e.get("id", -1)) == local_pid)
+			var e_team: int = int(e.get("team", 0))
+			var r_row := HBoxContainer.new()
+			r_row.add_theme_constant_override("separation", 10)
+			var l_rank := Label.new()
+			l_rank.text = "#%d" % (idx + 1)
+			l_rank.custom_minimum_size.x = 34
+			l_rank.add_theme_font_size_override("font_size", 13)
+			l_rank.add_theme_color_override("font_color", Color("ffdf66") if idx == 0 else Color("9bb4c8"))
+			r_row.add_child(l_rank)
+			var l_name := Label.new()
+			var t_pref := "[BLUE] " if e_team == 1 else ("[RED] " if e_team == 2 else "")
+			var clean_name: String = str(e.get("name", "Pilot")).trim_suffix(" (You)")
+			l_name.text = t_pref + clean_name + (" (YOU)" if is_me else "")
+			l_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			l_name.add_theme_font_size_override("font_size", 13)
+			l_name.add_theme_color_override("font_color", Color("ffdf66") if is_me else (Color("7cc8ff") if e_team == 1 else (Color("ff8a7a") if e_team == 2 else Color("f4f1e7"))))
+			r_row.add_child(l_name)
+			var l_stat := Label.new()
+			var is_gate_race: bool = (int(summary.get("game_mode", -1)) == 2) or (mode_label.to_upper() == "GATE RACE")
+			if is_gate_race and e.has("time"):
+				l_stat.text = "%.1fs" % float(e.get("time", 0.0))
+			elif e.has("kills"):
+				l_stat.text = "%d K  ·  %d A  ·  %d D" % [int(e.get("kills", 0)), int(e.get("assists", 0)), int(e.get("deaths", 0))]
+			elif e.has("time"):
+				l_stat.text = "%.1fs" % float(e.get("time", 0.0))
+			else:
+				l_stat.text = str(e.get("score", 0))
+			l_stat.add_theme_font_size_override("font_size", 13)
+			l_stat.add_theme_color_override("font_color", Color("55e8a0") if is_me else Color("cfe2f2"))
+			r_row.add_child(l_stat)
+			_leaderboard_rows.add_child(r_row)
 
 	# Populate skin progression cards for the flown aircraft
 	for c in _skins_grid.get_children():

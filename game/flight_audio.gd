@@ -41,6 +41,13 @@ var _last_hit_ms: int = 0
 var _last_whiz_ms: int = 0
 var aaa_warn_player: AudioStreamPlayer
 var _last_aaa_warn_ms: int = 0
+var empty_click_player: AudioStreamPlayer
+var _last_empty_click_ms: int = 0
+var pull_up_player: AudioStreamPlayer
+var _last_pull_up_ms: int = 0
+var stinger_player: AudioStreamPlayer
+var _stinger_win_wav: AudioStreamWAV
+var _stinger_loss_wav: AudioStreamWAV
 var _silenced: bool = false
 var _damage_phase: float = 0.0
 var filter: AudioEffectLowPassFilter
@@ -52,26 +59,37 @@ static func create(parent: Node3D) -> Node:
     audio._setup()
     return audio
 
+func _ensure_bus(bname: String) -> String:
+    if AudioServer.get_bus_index(bname) < 0:
+        AudioServer.add_bus()
+        var bidx := AudioServer.bus_count - 1
+        AudioServer.set_bus_name(bidx, bname)
+        AudioServer.set_bus_send(bidx, "Master")
+    return bname
+
 func _setup() -> void:
+    var eng_bus := _ensure_bus("Engines")
+    var wpn_bus := _ensure_bus("Weapons")
+    var warn_bus := _ensure_bus("Warnings")
     bus_name = "FlightAudio_%s" % get_instance_id()
     AudioServer.add_bus()
     var index := AudioServer.bus_count - 1
     AudioServer.set_bus_name(index, bus_name)
-    AudioServer.set_bus_send(index, "Master")
+    AudioServer.set_bus_send(index, eng_bus)
     filter = AudioEffectLowPassFilter.new()
     filter.cutoff_hz = 900.0
     AudioServer.add_bus_effect(index, filter)
     engine = _loop(ENGINE)
     wind = _loop(WIND)
     exterior_engine = _loop(EXTERIOR_ENGINE)
-    rwr = _create_looping_player(RWR_LOCK, -7.0, "Master")
-    seeker_acquiring = _create_looping_player(LOCK_ACQUIRING, -8.0, "Master")
-    seeker_solid = _create_looping_player(LOCK_SOLID, -9.0, "Master")
-    local_mg_loop = _create_looping_player(MG, -3.5, "Master")
-    local_browning_loop = _create_looping_player(BROWNING, -2.5, "Master")
-    local_cannon_loop = _create_looping_player(CANNON, -1.5, "Master")
+    rwr = _create_looping_player(RWR_LOCK, -7.0, warn_bus)
+    seeker_acquiring = _create_looping_player(LOCK_ACQUIRING, -8.0, warn_bus)
+    seeker_solid = _create_looping_player(LOCK_SOLID, -9.0, warn_bus)
+    local_mg_loop = _create_looping_player(MG, -3.5, wpn_bus)
+    local_browning_loop = _create_looping_player(BROWNING, -2.5, wpn_bus)
+    local_cannon_loop = _create_looping_player(CANNON, -1.5, wpn_bus)
     local_gun_tail = AudioStreamPlayer.new()
-    local_gun_tail.bus = "Master"
+    local_gun_tail.bus = wpn_bus
     local_gun_tail.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
     add_child(local_gun_tail)
     # Pre-allocated pool of 3D one-shot players (zero runtime add_child/queue_free audio mutex stalls)
@@ -79,7 +97,7 @@ func _setup() -> void:
     _oneshot_stop_ms.clear()
     for _i in 12:
         var p := AudioStreamPlayer3D.new()
-        p.bus = "Master"
+        p.bus = wpn_bus
         p.top_level = true
         add_child(p)
         _oneshot_pool.append(p)
@@ -89,16 +107,35 @@ func _setup() -> void:
     for _i in 4:
         var hp := AudioStreamPlayer.new()
         hp.stream = HIT_METAL
-        hp.bus = "Master"
+        hp.bus = wpn_bus
         hp.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
         add_child(hp)
         _hit_pool.append(hp)
     # Dedicated 2D AAA/Flak targeting radar warning tone (3 rapid dual-tone pips)
     aaa_warn_player = AudioStreamPlayer.new()
     aaa_warn_player.stream = _build_aaa_warning_wav()
-    aaa_warn_player.bus = "Master"
+    aaa_warn_player.bus = warn_bus
     aaa_warn_player.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
     add_child(aaa_warn_player)
+    # Dry-fire empty-ammo mechanical click
+    empty_click_player = AudioStreamPlayer.new()
+    empty_click_player.stream = _build_empty_click_wav()
+    empty_click_player.bus = wpn_bus
+    empty_click_player.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
+    add_child(empty_click_player)
+    # GPWS Terrain Pull-Up two-tone klaxon
+    pull_up_player = AudioStreamPlayer.new()
+    pull_up_player.stream = _build_pull_up_wav()
+    pull_up_player.bus = warn_bus
+    pull_up_player.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
+    add_child(pull_up_player)
+    # Victory / Defeat post-match audio stinger
+    _stinger_win_wav = _build_stinger_wav(true)
+    _stinger_loss_wav = _build_stinger_wav(false)
+    stinger_player = AudioStreamPlayer.new()
+    stinger_player.bus = warn_bus
+    stinger_player.mix_target = AudioStreamPlayer.MIX_TARGET_SURROUND
+    add_child(stinger_player)
 
 func _build_aaa_warning_wav() -> AudioStreamWAV:
     var sr := 22050
@@ -136,6 +173,99 @@ func play_aaa_warning(was_hit: bool = false) -> void:
     aaa_warn_player.pitch_scale = 1.18 if was_hit else 1.0
     aaa_warn_player.volume_db = -4.5 if was_hit else -7.5
     aaa_warn_player.play()
+
+func _build_empty_click_wav() -> AudioStreamWAV:
+    var sr := 22050
+    var n := int(sr * 0.045)
+    var buf := PackedByteArray()
+    buf.resize(n * 2)
+    for i in range(n):
+        var t := float(i) / float(sr)
+        var env := exp(-t * 95.0)
+        var s := (sin(TAU * 1850.0 * t) * 0.55 + sin(TAU * 420.0 * t) * 0.45) * env * 0.72
+        var iv := clampi(int(roundf(s * 32767.0)), -32768, 32767)
+        buf[i * 2] = iv & 0xFF
+        buf[i * 2 + 1] = (iv >> 8) & 0xFF
+    var wav := AudioStreamWAV.new()
+    wav.format = AudioStreamWAV.FORMAT_16_BITS
+    wav.mix_rate = sr
+    wav.stereo = false
+    wav.data = buf
+    return wav
+
+func _build_pull_up_wav() -> AudioStreamWAV:
+    var sr := 22050
+    var n := int(sr * 0.44)
+    var buf := PackedByteArray()
+    buf.resize(n * 2)
+    for i in range(n):
+        var t := float(i) / float(sr)
+        var s := 0.0
+        if t < 0.18 or (t >= 0.23 and t < 0.41):
+            var lt := t if t < 0.18 else (t - 0.23)
+            var freq := lerpf(680.0, 1240.0, lt / 0.18)
+            var env := minf(1.0, lt / 0.01) * minf(1.0, maxf(0.0, (0.18 - lt) / 0.015))
+            s = sin(TAU * freq * t) * env * 0.58
+        var iv := clampi(int(roundf(s * 32767.0)), -32768, 32767)
+        buf[i * 2] = iv & 0xFF
+        buf[i * 2 + 1] = (iv >> 8) & 0xFF
+    var wav := AudioStreamWAV.new()
+    wav.format = AudioStreamWAV.FORMAT_16_BITS
+    wav.mix_rate = sr
+    wav.stereo = false
+    wav.data = buf
+    return wav
+
+func _build_stinger_wav(won: bool) -> AudioStreamWAV:
+    var sr := 22050
+    var dur := 0.95
+    var n := int(sr * dur)
+    var buf := PackedByteArray()
+    buf.resize(n * 2)
+    var notes: Array = [523.25, 659.25, 783.99, 1046.50] if won else [392.00, 349.23, 311.13, 261.63]
+    for i in range(n):
+        var t := float(i) / float(sr)
+        var step_i := clampi(int(t / 0.18), 0, 3)
+        var f0: float = float(notes[step_i])
+        var lt := t - float(step_i) * 0.18
+        var env := minf(1.0, lt / 0.012) * exp(-lt * (2.4 if step_i == 3 else 5.5))
+        var s := (sin(TAU * f0 * t) * 0.55 + sin(TAU * f0 * 0.5 * t) * 0.30 + sin(TAU * f0 * 1.5 * t) * 0.15) * env * 0.52
+        var iv := clampi(int(roundf(s * 32767.0)), -32768, 32767)
+        buf[i * 2] = iv & 0xFF
+        buf[i * 2 + 1] = (iv >> 8) & 0xFF
+    var wav := AudioStreamWAV.new()
+    wav.format = AudioStreamWAV.FORMAT_16_BITS
+    wav.mix_rate = sr
+    wav.stereo = false
+    wav.data = buf
+    return wav
+
+func play_empty_click() -> void:
+    if _silenced or empty_click_player == null:
+        return
+    var now_ms := Time.get_ticks_msec()
+    if now_ms - _last_empty_click_ms < 240:
+        return
+    _last_empty_click_ms = now_ms
+    empty_click_player.volume_db = -5.0
+    empty_click_player.play()
+
+func play_pull_up_warning() -> void:
+    if _silenced or pull_up_player == null:
+        return
+    var now_ms := Time.get_ticks_msec()
+    if now_ms - _last_pull_up_ms < 950:
+        return
+    _last_pull_up_ms = now_ms
+    pull_up_player.volume_db = -6.0
+    pull_up_player.play()
+
+func play_match_stinger(won: bool) -> void:
+    if stinger_player == null:
+        return
+    stinger_player.stream = _stinger_win_wav if won else _stinger_loss_wav
+    stinger_player.volume_db = -4.0
+    stinger_player.play()
 
 func _loop(source: AudioStreamWAV) -> AudioStreamPlayer:
     var player := AudioStreamPlayer.new()

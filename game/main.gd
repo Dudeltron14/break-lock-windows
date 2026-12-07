@@ -650,6 +650,19 @@ var boundary_warning: Label
 var menu: Control
 var pause_menu: VBoxContainer
 var pause_input_button: Button
+var pause_plane_row: HBoxContainer
+var pause_plane_select: OptionButton
+var pause_return_lobby_btn: Button
+var pause_spectate_btn: Button
+var _manual_return_to_pause: bool = false
+var local_spectating: bool = false
+var _spectate_target_id: int = 0
+var inmatch_chat_input: LineEdit
+var _inmatch_chat_rate_log: Dictionary = {}
+var _death_killer_name: String = ""
+var _death_weapon_name: String = ""
+var _death_until_sec: float = 0.0
+var _prev_local_alive: bool = true
 var leaving := false
 var title_status: Label
 var intro_plane: Node3D
@@ -985,6 +998,21 @@ func _toggle_pause() -> void:
         scoreboard_visible = false
         if scoreboard_panel:
             scoreboard_panel.hide()
+        if inmatch_chat_input:
+            inmatch_chat_input.hide()
+            inmatch_chat_input.release_focus()
+        if pause_plane_row and pause_plane_select:
+            var can_swap: bool = (session_phase == SessionPhase.IN_MATCH) and not _is_local_wso() and not local_spectating
+            pause_plane_row.visible = can_swap
+            if can_swap:
+                var cur_pt: int = int(visuals.get(local_id, {}).get("type", model_choice))
+                pause_plane_select.selected = clampi(cur_pt, 0, TYPES.size() - 1)
+        if pause_return_lobby_btn:
+            var is_rm_host: bool = is_multiplayer_session and ((multiplayer.is_server() and local_id == 1) or bool(lobby_peers.get(local_id, {}).get("is_host", false)))
+            pause_return_lobby_btn.visible = is_rm_host and session_phase == SessionPhase.IN_MATCH
+        if pause_spectate_btn:
+            pause_spectate_btn.visible = (session_phase == SessionPhase.IN_MATCH)
+            pause_spectate_btn.text = "EXIT SPECTATOR CAM" if local_spectating else "SPECTATE LIVE PILOTS"
         pause_menu.show()
         Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -1105,6 +1133,8 @@ func _on_video_settings_applied(s: Dictionary) -> void:
         sky_environment.volumetric_fog_enabled = bool(s.get("volumetric_fog", true))
         sky_environment.glow_enabled = bool(s.get("bloom", true))
         sky_environment.ssao_enabled = bool(s.get("shadows", true))
+    if combat_hud:
+        combat_hud.show_fps_counter = bool(s.get("show_fps", false))
 
 func _close_all_settings_overlays() -> void:
     if kbm_panel and kbm_panel.has_method("cancel_rebind"):
@@ -1115,6 +1145,9 @@ func _close_all_settings_overlays() -> void:
         video_overlay.hide()
     if pause_menu:
         pause_menu.hide()
+    if inmatch_chat_input:
+        inmatch_chat_input.hide()
+        inmatch_chat_input.release_focus()
     _kbm_return_to_pause = false
     _video_return_to_pause = false
 
@@ -1181,9 +1214,79 @@ func _input(event: InputEvent) -> void:
             _close_video_settings()
             get_viewport().set_input_as_handled()
         return
+    if manual_panel and manual_panel.is_visible_in_tree():
+        if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed and not event.echo:
+            manual_panel.back_requested.emit()
+            get_viewport().set_input_as_handled()
+        return
     if mp_lobby_ui and mp_lobby_ui.visible:
         return
     if post_match_screen and post_match_screen.visible:
+        return
+    if inmatch_chat_input and inmatch_chat_input.visible:
+        if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+            inmatch_chat_input.hide()
+            inmatch_chat_input.release_focus()
+            if _is_in_active_flight():
+                Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+            get_viewport().set_input_as_handled()
+        return
+    if event is InputEventKey and event.pressed and not event.echo and _is_in_active_flight() and not _settings_overlay_open() and not pause_menu.visible:
+        if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER:
+            _open_inmatch_chat()
+            get_viewport().set_input_as_handled()
+            return
+        elif event.keycode == KEY_F1:
+            _send_inmatch_chat("NEED COVER!", true)
+            get_viewport().set_input_as_handled()
+            return
+        elif event.keycode == KEY_F2:
+            _send_inmatch_chat("ATTACKING TARGET!", true)
+            get_viewport().set_input_as_handled()
+            return
+        elif event.keycode == KEY_F3:
+            _send_inmatch_chat("RTB / REARMING!", true)
+            get_viewport().set_input_as_handled()
+            return
+        elif event.keycode == KEY_F4:
+            _send_inmatch_chat("ROGER / COPY!", true)
+            get_viewport().set_input_as_handled()
+            return
+        elif event.keycode == KEY_H and combat_hud:
+            combat_hud.show_controls_help = not combat_hud.show_controls_help
+            get_viewport().set_input_as_handled()
+            return
+        elif local_spectating and (event.keycode == KEY_A or event.keycode == KEY_LEFT):
+            _cycle_spectate_target(-1)
+            get_viewport().set_input_as_handled()
+            return
+        elif local_spectating and (event.keycode == KEY_D or event.keycode == KEY_RIGHT):
+            _cycle_spectate_target(1)
+            get_viewport().set_input_as_handled()
+            return
+    if local_spectating and event is InputEventMouseButton and event.pressed and _is_in_active_flight() and not pause_menu.visible:
+        if event.button_index == MOUSE_BUTTON_LEFT:
+            _cycle_spectate_target(1)
+            get_viewport().set_input_as_handled()
+            return
+        elif event.button_index == MOUSE_BUTTON_RIGHT:
+            _cycle_spectate_target(-1)
+            get_viewport().set_input_as_handled()
+            return
+    if local_spectating and session_phase == SessionPhase.IN_MATCH and not pause_menu.visible:
+        if event is InputEventKey and event.keycode == KEY_ESCAPE and event.pressed and not event.echo and local_id > 0 and not leaving:
+            _toggle_pause()
+            get_viewport().set_input_as_handled()
+            return
+        if _kbm_event("Scoreboard", event) and local_id > 0 and not leaving:
+            if event.pressed and not event.is_echo():
+                scoreboard_visible = not scoreboard_visible
+                if scoreboard_panel:
+                    scoreboard_panel.visible = scoreboard_visible
+                    if scoreboard_visible:
+                        _update_scoreboard_display()
+                get_viewport().set_input_as_handled()
+            return
         return
     if event is InputEventMouseButton and event.pressed and _is_in_active_flight():
         if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -1294,19 +1397,22 @@ func _input(event: InputEvent) -> void:
                 else:
                     _cycle_weapon(1)
     elif event is InputEventMouseMotion and _is_local_wso() and _is_in_active_flight():
+        var y_sign_w: float = -1.0 if (mouse_aim and mouse_aim.invert_y) else 1.0
+        var look_mult_w: float = kbm_panel.mouse_look_sensitivity if kbm_panel else 1.0
         if _local_active_predator_id() > 0:
-            _wso_pred_yaw = clampf(_wso_pred_yaw - event.relative.x * 0.012, -1.0, 1.0)
-            _wso_pred_pitch = clampf(_wso_pred_pitch - event.relative.y * 0.012, -1.0, 1.0)
+            _wso_pred_yaw = clampf(_wso_pred_yaw - event.relative.x * 0.012 * look_mult_w, -1.0, 1.0)
+            _wso_pred_pitch = clampf(_wso_pred_pitch - event.relative.y * 0.012 * look_mult_w * y_sign_w, -1.0, 1.0)
         elif wso_tgp_view:
             var zoom_scale: float = [1.0, 0.42, 0.16][clampi(wso_tgp_zoom_idx, 0, 2)]
-            wso_gimbal_yaw = wrapf(wso_gimbal_yaw - event.relative.x * 0.0032 * zoom_scale, -PI, PI)
-            wso_gimbal_pitch = clampf(wso_gimbal_pitch - event.relative.y * 0.0032 * zoom_scale, deg_to_rad(-85.0), deg_to_rad(25.0))
+            wso_gimbal_yaw = wrapf(wso_gimbal_yaw - event.relative.x * 0.0032 * zoom_scale * look_mult_w, -PI, PI)
+            wso_gimbal_pitch = clampf(wso_gimbal_pitch - event.relative.y * 0.0032 * zoom_scale * look_mult_w * y_sign_w, deg_to_rad(-85.0), deg_to_rad(25.0))
         else:
             look_yaw = clampf(look_yaw - event.relative.x * mouse_look_sensitivity, deg_to_rad(-165.0), deg_to_rad(165.0))
-            look_pitch = clampf(look_pitch - event.relative.y * mouse_look_sensitivity, deg_to_rad(-45.0), deg_to_rad(75.0))
+            look_pitch = clampf(look_pitch - event.relative.y * mouse_look_sensitivity * y_sign_w, deg_to_rad(-45.0), deg_to_rad(75.0))
     elif event is InputEventMouseMotion and free_look:
+        var y_sign_fl: float = -1.0 if (mouse_aim and mouse_aim.invert_y) else 1.0
         look_yaw = clampf(look_yaw - event.relative.x * mouse_look_sensitivity, -look_yaw_limit, look_yaw_limit)
-        look_pitch = clampf(look_pitch - event.relative.y * mouse_look_sensitivity, -look_pitch_limit, look_pitch_limit)
+        look_pitch = clampf(look_pitch - event.relative.y * mouse_look_sensitivity * y_sign_fl, -look_pitch_limit, look_pitch_limit)
     elif event is InputEventMouseMotion and not free_look and _is_in_active_flight():
         if not _is_controller_primary():
             if active_control_mode != 0:
@@ -1320,6 +1426,223 @@ func _input(event: InputEvent) -> void:
     elif event is InputEventJoypadButton and event.pressed:
         if _is_controller_primary() and controller_panel and event.device == controller_panel.active_device:
             active_control_mode = 1
+
+func _sync_mouse_settings() -> void:
+    if kbm_panel == null:
+        return
+    if mouse_aim:
+        mouse_aim.sensitivity = clampf(float(kbm_panel.mouse_aim_sensitivity), 0.25, 2.50)
+        mouse_aim.invert_y = bool(kbm_panel.mouse_invert_y)
+    mouse_look_sensitivity = 0.0025 * clampf(float(kbm_panel.mouse_look_sensitivity), 0.25, 2.50)
+
+func _get_peer_ping_ms(pid: int) -> int:
+    if pid <= 0 or bot_instances.has(pid):
+        return -1
+    if pid == 1:
+        return 0
+    var mp_peer = multiplayer.multiplayer_peer
+    if mp_peer is ENetMultiplayerPeer and pid in multiplayer.get_peers():
+        var ep = mp_peer.get_peer(pid)
+        if ep != null:
+            return maxi(0, int(roundf(ep.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME))))
+    return -1
+
+func _on_pause_plane_selected(idx: int) -> void:
+    var new_type := clampi(idx, 0, TYPES.size() - 1)
+    model_choice = new_type
+    if multiplayer.is_server():
+        if players.has(local_id):
+            var p: Dictionary = players[local_id]
+            if bool(p.get("on_ground", false)) and float(p.get("speed", 0.0)) < 3.5:
+                _apply_server_plane_swap(local_id, p, new_type)
+                _show_hud_toast("AIRCRAFT SWAPPED TO %s!" % TYPES[new_type])
+            else:
+                p["pending_plane_type"] = new_type
+                _show_hud_toast("AIRCRAFT QUEUED: %s (ON NEXT RESPAWN)" % TYPES[new_type])
+    elif _is_net_peer():
+        rpc_request_plane_swap.rpc_id(1, new_type)
+        _show_hud_toast("AIRCRAFT SWAP REQUESTED: %s" % TYPES[new_type])
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_request_plane_swap(new_type: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.IN_MATCH:
+        return
+    var sid := multiplayer.get_remote_sender_id()
+    if not players.has(sid):
+        return
+    var nt := clampi(new_type, 0, TYPES.size() - 1)
+    var p: Dictionary = players[sid]
+    if bool(p.get("on_ground", false)) and float(p.get("speed", 0.0)) < 3.5:
+        _apply_server_plane_swap(sid, p, nt)
+        _send_hud_toast(sid, "AIRCRAFT SWAPPED TO %s!" % TYPES[nt])
+    else:
+        p["pending_plane_type"] = nt
+        _send_hud_toast(sid, "AIRCRAFT QUEUED: %s (ON NEXT RESPAWN)" % TYPES[nt])
+
+func _apply_server_plane_swap(pid: int, state: Dictionary, new_type: int) -> void:
+    var nt := clampi(new_type, 0, TYPES.size() - 1)
+    state.type = nt
+    var stats: Dictionary = PLANE_STATS.get(nt, PLANE_STATS[0])
+    state["max_hp"] = float(stats.max_hp)
+    state["hp"] = float(stats.max_hp)
+    state["armor_reduction"] = float(stats.armor_reduction)
+    state["selected_weapon"] = CombatManager.get_primary_slot(nt)
+    if combat_manager:
+        var prev_cs: Dictionary = combat_manager.combat_states.get(pid, {}).duplicate()
+        combat_manager.realism_mode = _is_realism_mode()
+        combat_manager.register_player(pid, nt)
+        if combat_manager.combat_states.has(pid):
+            var new_cs: Dictionary = combat_manager.combat_states[pid]
+            new_cs["team"] = int(state.get("team", prev_cs.get("team", 0)))
+            state["max_hp"] = float(new_cs.get("max_hp", state["max_hp"]))
+            state["hp"] = float(new_cs.get("hp", state["hp"]))
+            if not prev_cs.is_empty():
+                new_cs["kills"] = int(prev_cs.get("kills", 0))
+                new_cs["assists"] = int(prev_cs.get("assists", 0))
+                new_cs["deaths"] = int(prev_cs.get("deaths", 0))
+                new_cs["bounty_score"] = int(prev_cs.get("bounty_score", 0))
+    if lobby_peers.has(pid):
+        lobby_peers[pid]["plane"] = nt
+    if pid == local_id:
+        _match_plane_type = nt
+    if visuals.has(pid):
+        var old_v: Dictionary = visuals[pid]
+        if is_instance_valid(old_v.get("node")):
+            old_v.node.queue_free()
+        visuals.erase(pid)
+        _make_plane_visual(pid, nt)
+
+func _notify_damage_dir(victim_id: int, attacker_id: int) -> void:
+    if victim_id <= 0 or attacker_id <= 0 or attacker_id == victim_id:
+        return
+    var att_pos := Vector3.ZERO
+    if players.has(attacker_id) and is_instance_valid(players[attacker_id].get("node")):
+        att_pos = players[attacker_id].node.global_position
+    if att_pos == Vector3.ZERO:
+        return
+    if victim_id == local_id and combat_hud:
+        combat_hud.trigger_damage_indicator(att_pos)
+    elif _is_remote_human(victim_id):
+        _rpc_notify_damage_dir.rpc_id(victim_id, att_pos)
+
+@rpc("authority", "call_remote", "unreliable")
+func _rpc_notify_damage_dir(attacker_pos: Vector3) -> void:
+    if combat_hud and not leaving:
+        combat_hud.trigger_damage_indicator(attacker_pos)
+
+func _open_inmatch_chat() -> void:
+    if not inmatch_chat_input:
+        return
+    inmatch_chat_input.text = ""
+    inmatch_chat_input.show()
+    inmatch_chat_input.grab_focus()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _on_inmatch_chat_submitted(raw_text: String) -> void:
+    if inmatch_chat_input:
+        inmatch_chat_input.hide()
+        inmatch_chat_input.release_focus()
+    if _is_in_active_flight():
+        Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+    var clean := raw_text.strip_edges()
+    if not clean.is_empty():
+        _send_inmatch_chat(clean, false)
+
+func _send_inmatch_chat(text: String, is_radio: bool = false) -> void:
+    var clean := text.strip_edges().substr(0, 120)
+    if clean.is_empty():
+        return
+    var sender_name: String = _effective_local_username()
+    if multiplayer.is_server():
+        if combat_hud:
+            combat_hud.push_radio_message(sender_name, clean, is_radio)
+        if _is_net_peer():
+            rpc_inmatch_chat_broadcast.rpc(sender_name, clean, is_radio)
+    elif _is_net_peer():
+        rpc_inmatch_chat_send.rpc_id(1, clean, is_radio)
+    else:
+        if combat_hud:
+            combat_hud.push_radio_message(sender_name, clean, is_radio)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_inmatch_chat_send(text: String, is_radio: bool = false) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.IN_MATCH:
+        return
+    var sid := multiplayer.get_remote_sender_id()
+    var clean := text.strip_edges().substr(0, 120)
+    if clean.is_empty():
+        return
+    var now_ms := Time.get_ticks_msec()
+    var last_ms: int = int(_inmatch_chat_rate_log.get(sid, 0))
+    if now_ms - last_ms < 450:
+        return
+    _inmatch_chat_rate_log[sid] = now_ms
+    var sender_name: String = _get_pilot_name(sid)
+    if combat_hud and not is_dedicated:
+        combat_hud.push_radio_message(sender_name, clean, is_radio)
+    if _is_net_peer():
+        rpc_inmatch_chat_broadcast.rpc(sender_name, clean, is_radio)
+
+@rpc("authority", "call_remote", "reliable")
+func rpc_inmatch_chat_broadcast(sender_name: String, text: String, is_radio: bool = false) -> void:
+    if combat_hud and not leaving:
+        combat_hud.push_radio_message(sender_name, text, is_radio)
+
+func _open_manual_from_pause() -> void:
+    if not manual_panel or not menu:
+        return
+    _manual_return_to_pause = true
+    if pause_menu:
+        pause_menu.hide()
+    menu.show()
+    manual_panel.select_chapter(0)
+    _show_step("ManualScreen", manual_panel.find_child("Chapter_0", true, false) as Control)
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func _toggle_local_spectate() -> void:
+    local_spectating = not local_spectating
+    if local_spectating:
+        first_person = false
+        _set_bomber_view(false)
+        _local_gun_trigger_held = false
+        _cycle_spectate_target(1)
+    if pause_menu:
+        pause_menu.hide()
+    if _is_in_active_flight():
+        Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+func _cycle_spectate_target(step_dir: int = 1) -> void:
+    var candidates: Array[int] = []
+    for vid in visuals:
+        var v: Dictionary = visuals[vid]
+        if not bool(v.get("destroyed", false)) and is_instance_valid(v.get("node")):
+            if int(vid) != local_id or visuals.size() == 1:
+                candidates.append(int(vid))
+    candidates.sort()
+    if candidates.is_empty():
+        _spectate_target_id = 0
+        return
+    var cur_i := candidates.find(_spectate_target_id)
+    if cur_i < 0:
+        _spectate_target_id = candidates[0]
+    else:
+        _spectate_target_id = candidates[posmod(cur_i + step_dir, candidates.size())]
+
+func _format_lobby_dossier(plane_idx: int) -> String:
+    var idx := clampi(plane_idx, 0, TYPES.size() - 1)
+    var st: Dictionary = PLANE_STATS.get(idx, PLANE_STATS[0])
+    var mcfg: Dictionary = PLANE_MODELS.get(idx, {})
+    var lbl: String = str(mcfg.get("label", TYPES[idx]))
+    var arm_pct := roundi(float(st.get("armor_reduction", 0.0)) * 100.0)
+    var wpn_desc: String = str([
+        "20mm MG + AIM-9X Heat-Seekers",
+        "30mm GAU-8 Cannon + Hydra 70 Rockets",
+        "Stealth · 30mm Cannon + GBU-31 Bombs",
+        "20mm Vulcan + AIM-120 AMRAAM Radar",
+        "30mm GSh-30-1 + 3x R-40 Radar Missiles",
+        "23mm Twin Guns + PL-10 Off-Boresight IR",
+    ][idx])
+    return "%s  |  %d HP%s  |  %s" % [lbl, roundi(float(st.get("max_hp", 100.0))), (" (%d%% Armor)" % arm_pct if arm_pct > 0 else ""), wpn_desc]
 
 func _is_controller_primary() -> bool:
     return controller_panel != null and controller_panel.has_method("is_controller_primary") and controller_panel.is_controller_primary()
@@ -4089,6 +4412,52 @@ func _make_ui() -> void:
     (pause_menu.get_node("KbmKeybinds") as Button).custom_minimum_size = Vector2(0, 42)
     _flow_button(pause_menu, "VideoSettings", "VIDEO & AUDIO SETTINGS", func(): _open_video_settings(true))
     (pause_menu.get_node("VideoSettings") as Button).custom_minimum_size = Vector2(0, 42)
+    pause_plane_row = HBoxContainer.new()
+    pause_plane_row.name = "PausePlaneSwapRow"
+    pause_plane_row.add_theme_constant_override("separation", 8)
+    pause_menu.add_child(pause_plane_row)
+    var swap_lbl := Label.new()
+    swap_lbl.text = "SWAP JET:"
+    swap_lbl.add_theme_font_size_override("font_size", 12)
+    swap_lbl.add_theme_color_override("font_color", Color("efc87f"))
+    pause_plane_row.add_child(swap_lbl)
+    pause_plane_select = OptionButton.new()
+    pause_plane_select.name = "PausePlaneSelect"
+    pause_plane_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+    pause_plane_select.custom_minimum_size.y = 34
+    for t_name in TYPES:
+        pause_plane_select.add_item(t_name)
+    pause_plane_select.item_selected.connect(_on_pause_plane_selected)
+    pause_plane_row.add_child(pause_plane_select)
+    _flow_button(pause_menu, "PauseManual", "FLIGHT & COMBAT MANUAL", func(): _open_manual_from_pause())
+    (pause_menu.get_node("PauseManual") as Button).custom_minimum_size = Vector2(0, 38)
+    _flow_button(pause_menu, "PauseSpectate", "SPECTATE LIVE PILOTS", _toggle_local_spectate)
+    pause_spectate_btn = pause_menu.get_node("PauseSpectate") as Button
+    pause_spectate_btn.custom_minimum_size = Vector2(0, 38)
+    _flow_button(pause_menu, "PauseReturnLobby", "RETURN ROOM TO LOBBY", func():
+        pause_menu.hide()
+        _on_post_match_return_to_lobby()
+    )
+    pause_return_lobby_btn = pause_menu.get_node("PauseReturnLobby") as Button
+    pause_return_lobby_btn.custom_minimum_size = Vector2(0, 38)
+    pause_return_lobby_btn.hide()
+
+    # Bottom-left In-Match Squadron Chat Input (toggled via [ENTER] during flight)
+    inmatch_chat_input = LineEdit.new()
+    inmatch_chat_input.name = "InMatchChatInput"
+    inmatch_chat_input.placeholder_text = "Squadron chat... (Enter to send, Esc to cancel)"
+    inmatch_chat_input.anchor_left = 0.0
+    inmatch_chat_input.anchor_right = 0.0
+    inmatch_chat_input.anchor_top = 1.0
+    inmatch_chat_input.anchor_bottom = 1.0
+    inmatch_chat_input.offset_left = 18
+    inmatch_chat_input.offset_right = 440
+    inmatch_chat_input.offset_top = -182
+    inmatch_chat_input.offset_bottom = -148
+    inmatch_chat_input.max_length = 120
+    inmatch_chat_input.hide()
+    inmatch_chat_input.text_submitted.connect(_on_inmatch_chat_submitted)
+    layer.add_child(inmatch_chat_input)
     var leave_rule := ColorRect.new()
     leave_rule.custom_minimum_size = Vector2(0, 1)
     leave_rule.color = Color(0.937, 0.784, 0.498, 0.20)
@@ -4144,7 +4513,9 @@ func _make_ui() -> void:
     kbm_panel = load("res://kbm_controls.gd").new()
     kbm_panel.name = "KbmControls"
     kbm_panel.back_requested.connect(_close_kbm_keybinds)
+    kbm_panel.bindings_changed.connect(_sync_mouse_settings)
     kbm_overlay.add_child(kbm_panel)
+    _sync_mouse_settings()
     kbm_overlay.hide()
 
     video_overlay = PanelContainer.new()
@@ -4593,7 +4964,17 @@ func _make_ui() -> void:
     manual_panel.name = "ManualScreen"
     manual_panel.hide()
     flow.add_child(manual_panel)
-    manual_panel.back_requested.connect(_back_to_title)
+    manual_panel.back_requested.connect(func():
+        if _manual_return_to_pause:
+            _manual_return_to_pause = false
+            if menu:
+                menu.hide()
+            if pause_menu and session_phase == SessionPhase.IN_MATCH and not leaving:
+                pause_menu.show()
+                Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+        else:
+            _back_to_title()
+    )
     var help_button := Button.new()
     help_button.name = "FlightManual"
     help_button.text = "FLIGHT & COMBAT MANUAL"
@@ -4673,6 +5054,9 @@ func _make_ui() -> void:
     mp_lobby_ui.populate_maps(lobby_map_ids, lobby_map_labels)
     mp_lobby_ui.plane_selected.connect(_on_lobby_plane_selected)
     mp_lobby_ui.wso_pilot_selected.connect(_on_lobby_wso_selected)
+    mp_lobby_ui.team_selected.connect(_on_lobby_team_selected)
+    mp_lobby_ui.ready_toggled.connect(_on_lobby_ready_toggled)
+    mp_lobby_ui.kick_peer_requested.connect(_on_lobby_kick_requested)
     mp_lobby_ui.bot_count_changed.connect(_on_lobby_bot_count_changed)
     mp_lobby_ui.bot_personality_changed.connect(func(idx: int):
         bot_personality_choice = clampi(idx, 0, 4)
@@ -5594,6 +5978,21 @@ func _process(delta: float) -> void:
     _update_sam_batteries(delta)
     _update_damage_and_flak_puffs(delta)
     var cam_host_id: int = _local_host_id()
+    if local_spectating and session_phase == SessionPhase.IN_MATCH:
+        if _spectate_target_id <= 0 or not visuals.has(_spectate_target_id) or bool(visuals[_spectate_target_id].get("destroyed", false)):
+            _cycle_spectate_target(1)
+        if _spectate_target_id > 0 and visuals.has(_spectate_target_id):
+            cam_host_id = _spectate_target_id
+        if combat_hud:
+            var sp_t: int = int(visuals.get(_spectate_target_id, {}).get("type", 0))
+            combat_hud.spectator_hud_state = {
+                "active": true,
+                "target_name": _get_pilot_name(_spectate_target_id) if _spectate_target_id > 0 else "SEARCHING...",
+                "target_plane": TYPES[clampi(sp_t, 0, TYPES.size() - 1)] if _spectate_target_id > 0 else "",
+            }
+            combat_hud.visible = _is_in_active_flight()
+    elif combat_hud and not combat_hud.spectator_hud_state.is_empty():
+        combat_hud.spectator_hud_state = {}
     if _air_refuel_cooldown > 0.0:
         _air_refuel_cooldown = maxf(0.0, _air_refuel_cooldown - delta)
     var cutscene_driving_cam := false
@@ -5720,6 +6119,7 @@ func _process(delta: float) -> void:
 
                 var local_gun_active: bool = (
                     not _is_local_wso()
+                    and not local_spectating
                     and _local_gun_trigger_held
                     and not bool(visual.get("is_overheated", false))
                     and local_weapon_slot != 2
@@ -5727,6 +6127,22 @@ func _process(delta: float) -> void:
                 )
                 var is_browning: bool = (int(visual.get("type", 0)) == 0)
                 flight_audio.set_local_gun_firing(local_gun_active, local_weapon_slot == 1, true, is_browning)
+                # Empty-ammo mechanical click in Realism mode when pulling trigger with 0 rounds in mag
+                if not local_spectating and _is_realism_mode() and _local_gun_trigger_held and not local_gun_active and int(visual.get("mag_ammo", 1)) <= 0:
+                    flight_audio.play_empty_click()
+                # GPWS Terrain Pull-Up warning using true terrain AGL (raycast down) + sea-level fallback
+                if not local_spectating and not bool(visual.get("on_ground", false)) and not bool(visual.get("gear_deployed", false)) and float(visual.get("vertical_speed", 0.0)) < -18.0:
+                    var g_pos: Vector3 = visual.node.global_position
+                    var ground_y: float = _current_sea_level()
+                    var sp_gpws := get_world_3d().direct_space_state if get_world_3d() else null
+                    if sp_gpws != null:
+                        var q_gpws := PhysicsRayQueryParameters3D.create(g_pos, g_pos + Vector3.DOWN * 75.0)
+                        q_gpws.collision_mask = 1
+                        var hit_gpws := sp_gpws.intersect_ray(q_gpws)
+                        if not hit_gpws.is_empty():
+                            ground_y = maxf(ground_y, float(hit_gpws.position.y))
+                    if (g_pos.y - ground_y) < 65.0:
+                        flight_audio.play_pull_up_warning()
 
                 # Defensive RWR missile lock warning audio alert (uses physics-thread cached LOS; zero raycasts in _process)
                 var is_rwr_locked: bool = _cached_rwr_locked
@@ -5745,8 +6161,23 @@ func _process(delta: float) -> void:
     var hud_host_id: int = _local_host_id()
     if combat_hud and hud_host_id > 0 and visuals.has(hud_host_id):
         var alive: bool = not visuals[hud_host_id].get("destroyed", false)
-        var hud_active: bool = alive and _is_in_active_flight()
-        combat_hud.visible = hud_active
+        var in_flight_now: bool = _is_in_active_flight()
+        if not alive and _prev_local_alive and in_flight_now:
+            _death_until_sec = Time.get_ticks_msec() * 0.001 + CRASH_WATCH_SECONDS
+        elif alive:
+            _death_killer_name = ""
+            _death_weapon_name = ""
+        _prev_local_alive = alive
+        var show_death_hud: bool = (not alive) and in_flight_now and not _is_local_wso()
+        combat_hud.death_overlay_state = {
+            "active": show_death_hud,
+            "killer": _death_killer_name,
+            "weapon": _death_weapon_name,
+            "respawn_rem": maxf(0.0, _death_until_sec - Time.get_ticks_msec() * 0.001),
+        } if show_death_hud else {}
+        combat_hud.local_ping_ms = int(visuals[hud_host_id].get("ping_ms", -1))
+        var hud_active: bool = alive and in_flight_now
+        combat_hud.visible = hud_active or show_death_hud
         combat_hud.wso_mode = _is_local_wso()
         combat_hud.wso_tgp_view = _is_local_wso() and wso_tgp_view
         combat_hud.wso_state_ref = _get_local_wso_hud_data()
@@ -5814,6 +6245,15 @@ func _process(delta: float) -> void:
             combat_hud.update_hud(camera, local_id, gunnery_visual, visuals, projs, mouse_aim, first_person, delta, muzzle)
             if first_person and not _is_local_wso() and gunnery_visual.has("cockpit"):
                 gunnery_visual.cockpit.update_cockpit(combat_hud.get_cockpit_feed_data(), delta)
+        elif show_death_hud:
+            combat_hud.time_elapsed += delta
+            combat_hud.camera_ref = camera
+            combat_hud.queue_redraw()
+    elif combat_hud and local_spectating and session_phase == SessionPhase.IN_MATCH and _is_in_active_flight():
+        combat_hud.visible = true
+        combat_hud.time_elapsed += delta
+        combat_hud.camera_ref = camera
+        combat_hud.queue_redraw()
 
     var active_proj_ids := {}
     var render_projs: Array = []
@@ -6452,7 +6892,10 @@ func _lobby_peers_array() -> Array:
     var keys := lobby_peers.keys()
     keys.sort()
     for pid in keys:
-        out.append(lobby_peers[pid].duplicate())
+        var entry: Dictionary = lobby_peers[pid].duplicate()
+        if multiplayer.is_server():
+            entry["ping_ms"] = _get_peer_ping_ms(int(pid))
+        out.append(entry)
     return out
 
 func _refresh_local_lobby_ui(status_text: String = "") -> void:
@@ -6460,6 +6903,7 @@ func _refresh_local_lobby_ui(status_text: String = "") -> void:
         return
     var is_h: bool = multiplayer.is_server() and local_id == 1
     var share: String = _host_bind_display if is_h else "CONNECTED TO HOST"
+    mp_lobby_ui.set_dossier(_format_lobby_dossier(model_choice))
     mp_lobby_ui.update_lobby(
         is_h,
         share,
@@ -6633,7 +7077,7 @@ func _host_create_lobby(custom_port: int = -1) -> void:
     peer_usernames.clear()
     var host_name := _effective_local_username()
     peer_usernames[1] = host_name
-    lobby_peers[1] = {"id": 1, "name": host_name, "plane": model_choice, "loaded": true, "is_host": true, "wso_of": 0}
+    lobby_peers[1] = {"id": 1, "name": host_name, "plane": model_choice, "loaded": true, "is_host": true, "wso_of": 0, "team_pref": 0, "ready": true}
     if menu_reel_player:
         menu_reel_player.stop()
         menu_reel_player.hide()
@@ -6656,6 +7100,8 @@ func _on_lobby_plane_selected(plane_idx: int) -> void:
     model_choice = clampi(plane_idx, 0, TYPES.size() - 1)
     if plane_select:
         plane_select.selected = model_choice
+    if mp_lobby_ui:
+        mp_lobby_ui.set_dossier(_format_lobby_dossier(model_choice))
     if multiplayer.is_server():
         if lobby_peers.has(1):
             lobby_peers[1]["plane"] = model_choice
@@ -6673,7 +7119,11 @@ func _server_set_lobby_wso(wso_id: int, pilot_id: int) -> void:
     if not multiplayer.is_server() or not lobby_peers.has(wso_id):
         return
     if pilot_id <= 0:
-        lobby_peers[wso_id]["wso_of"] = 0
+        if pilot_id == -1:
+            for pid in lobby_peers:
+                if int(lobby_peers[pid].get("wso_of", 0)) == wso_id:
+                    lobby_peers[pid]["wso_of"] = 0
+        lobby_peers[wso_id]["wso_of"] = -1 if pilot_id == -1 else 0
         _broadcast_lobby_state()
         return
     if pilot_id == wso_id or not lobby_peers.has(pilot_id):
@@ -6697,6 +7147,83 @@ func rpc_lobby_select_wso(pilot_id: int) -> void:
     if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
         return
     _server_set_lobby_wso(multiplayer.get_remote_sender_id(), pilot_id)
+
+func _on_lobby_team_selected(team_pref: int) -> void:
+    var tp := clampi(team_pref, 0, 2)
+    if multiplayer.is_server():
+        if lobby_peers.has(1):
+            lobby_peers[1]["team_pref"] = tp
+            _broadcast_lobby_state()
+    elif _is_net_peer():
+        rpc_lobby_select_team.rpc_id(1, tp)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_select_team(team_pref: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    var sid := multiplayer.get_remote_sender_id()
+    if lobby_peers.has(sid):
+        lobby_peers[sid]["team_pref"] = clampi(team_pref, 0, 2)
+        _broadcast_lobby_state()
+
+func _on_lobby_ready_toggled(is_ready: bool) -> void:
+    if multiplayer.is_server():
+        if lobby_peers.has(1):
+            lobby_peers[1]["ready"] = is_ready
+            _broadcast_lobby_state()
+    elif _is_net_peer():
+        rpc_lobby_set_ready.rpc_id(1, is_ready)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_set_ready(is_ready: bool) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    var sid := multiplayer.get_remote_sender_id()
+    if lobby_peers.has(sid):
+        lobby_peers[sid]["ready"] = is_ready
+        _broadcast_lobby_state()
+
+func _on_lobby_kick_requested(target_id: int) -> void:
+    if target_id <= 0 or target_id == local_id:
+        return
+    if multiplayer.is_server():
+        _server_kick_lobby_peer(target_id)
+    elif _is_net_peer() and bool(lobby_peers.get(local_id, {}).get("is_host", false)):
+        rpc_lobby_kick_peer.rpc_id(1, target_id)
+
+@rpc("any_peer", "call_remote", "reliable")
+func rpc_lobby_kick_peer(target_id: int) -> void:
+    if not multiplayer.is_server() or session_phase != SessionPhase.LOBBY:
+        return
+    if multiplayer.get_remote_sender_id() != lobby_host_peer_id:
+        return
+    _server_kick_lobby_peer(target_id)
+
+func _server_kick_lobby_peer(target_id: int) -> void:
+    if not multiplayer.is_server() or target_id <= 1 or target_id == lobby_host_peer_id or not lobby_peers.has(target_id):
+        return
+    var kicked_name: String = str(lobby_peers[target_id].get("name", "Player %d" % target_id))
+    if _is_net_peer():
+        rpc_kicked.rpc_id(target_id, "Removed from lobby by host.")
+    lobby_peers.erase(target_id)
+    pending_planes.erase(target_id)
+    peer_usernames.erase(target_id)
+    _chat_rate_log.erase(target_id)
+    _inmatch_chat_rate_log.erase(target_id)
+    for pid in lobby_peers:
+        if int(lobby_peers[pid].get("wso_of", 0)) == target_id:
+            lobby_peers[pid]["wso_of"] = 0
+    _broadcast_lobby_state()
+    _broadcast_lobby_chat("", "%s was removed from the lobby by the host." % kicked_name, true)
+    var mp_peer = multiplayer.multiplayer_peer
+    if mp_peer is ENetMultiplayerPeer and mp_peer.host != null:
+        mp_peer.host.flush()
+    if mp_peer and mp_peer.has_method("disconnect_peer"):
+        get_tree().create_timer(0.2).timeout.connect(func():
+            if multiplayer.multiplayer_peer and multiplayer.multiplayer_peer.has_method("disconnect_peer"):
+                if multiplayer.get_peers().has(target_id):
+                    multiplayer.multiplayer_peer.disconnect_peer(target_id)
+        )
 
 func _on_lobby_bot_count_changed(count: int) -> void:
     if multiplayer.is_server():
@@ -6995,21 +7522,49 @@ func _server_begin_loaded_match() -> void:
         post_match_screen.hide()
     var peer_ids := lobby_peers.keys()
     peer_ids.sort()
-    var team_toggle := 0
+    local_spectating = false
+    _spectate_target_id = 0
     var wso_pairs: Array[Array] = []
+    var explicit_pilots: Array[int] = []
+    var auto_pilots: Array[int] = []
     for pid in peer_ids:
         var wof: int = int(lobby_peers[pid].get("wso_of", 0))
+        if wof == -1:
+            pending_planes.erase(int(pid))
+            if int(pid) == local_id:
+                local_spectating = true
+            continue
         if wof > 0 and lobby_peers.has(wof) and int(lobby_peers[wof].get("wso_of", 0)) == 0:
             wso_pairs.append([int(pid), wof])
             pending_planes.erase(int(pid))
             continue
+        var t_pref: int = clampi(int(lobby_peers[pid].get("team_pref", 0)), 0, 2)
+        if t_pref == 1 or t_pref == 2:
+            explicit_pilots.append(int(pid))
+        else:
+            auto_pilots.append(int(pid))
+    var t1_count := 0
+    var t2_count := 0
+    for pid in explicit_pilots:
+        var p_choice: int = clampi(int(lobby_peers[pid].get("plane", 0)), 0, TYPES.size() - 1)
+        var assigned_t: int = clampi(int(lobby_peers[pid].get("team_pref", 1)), 1, 2) if _is_tdm_mode() else -1
+        if assigned_t == 1:
+            t1_count += 1
+        elif assigned_t == 2:
+            t2_count += 1
+        _spawn_server_player(pid, p_choice, assigned_t)
+        pending_planes.erase(pid)
+    for pid in auto_pilots:
         var p_choice: int = clampi(int(lobby_peers[pid].get("plane", 0)), 0, TYPES.size() - 1)
         var assigned_t := -1
         if _is_tdm_mode():
-            assigned_t = 1 if (team_toggle % 2 == 0) else 2
-            team_toggle += 1
-        _spawn_server_player(int(pid), p_choice, assigned_t)
-        pending_planes.erase(int(pid))
+            assigned_t = 1 if t1_count <= t2_count else 2
+            if assigned_t == 1:
+                t1_count += 1
+            else:
+                t2_count += 1
+        _spawn_server_player(pid, p_choice, assigned_t)
+        pending_planes.erase(pid)
     for pair in wso_pairs:
         var wid: int = int(pair[0])
         var pilot_id: int = int(pair[1])
@@ -7145,6 +7700,8 @@ func _clear_match_entities() -> void:
 func _enter_lobby_from_match() -> void:
     _close_all_settings_overlays()
     bomber_view = false
+    local_spectating = false
+    _spectate_target_id = 0
     course_received = false
     if flight_audio:
         flight_audio.free()
@@ -7247,6 +7804,8 @@ func lobby_hello(plane_choice: int, player_name: String = "") -> void:
         "loaded": false,
         "is_host": promote_host,
         "wso_of": 0,
+        "team_pref": 0,
+        "ready": promote_host,
     }
     if session_phase == SessionPhase.IN_MATCH:
         # Join-in-progress: load map immediately and spawn into active match
@@ -7299,6 +7858,7 @@ func rpc_sync_lobby(map_id: String, mode_idx: int, bots: int, peers_list: Array,
         mp_lobby_ui.show()
         mp_lobby_ui.set_invite_url(active_room_code.strip_edges().to_upper())
         var is_room_host: bool = bool(lobby_peers.get(local_id, {}).get("is_host", false))
+        mp_lobby_ui.set_dossier(_format_lobby_dossier(model_choice))
         mp_lobby_ui.update_lobby(
             is_room_host,
             share_info,
@@ -7373,6 +7933,8 @@ func rpc_match_started(mode_idx: int, map_id: String) -> void:
     winner_id = 0
     match_time = 0.0
     session_phase = SessionPhase.IN_MATCH
+    local_spectating = (int(lobby_peers.get(local_id, {}).get("wso_of", 0)) == -1)
+    _spectate_target_id = 0
     if mp_lobby_ui:
         mp_lobby_ui.hide_loading()
         mp_lobby_ui.hide()
@@ -7445,13 +8007,32 @@ func _handle_local_match_ended(win_id: int, entries: Array, win_team: int) -> vo
 
     if progression and won:
         _show_unlock_toasts(progression.record_match_win(_match_plane_type, maxi(1, kills)))
+    if flight_audio:
+        flight_audio.play_match_stinger(won)
+
+    var team_scores_out: Dictionary = {}
+    if _is_tdm_mode():
+        var t1_k := 0
+        var t2_k := 0
+        for e_sc in entries:
+            var et: int = int(e_sc.get("team", 0))
+            if et == 1:
+                t1_k += int(e_sc.get("kills", 0))
+            elif et == 2:
+                t2_k += int(e_sc.get("kills", 0))
+        team_scores_out = {1: t1_k, 2: t2_k}
 
     var summary := {
         "plane_type": _match_plane_type,
         "map_id": active_map_id,
         "map_label": _map_display_name(active_map_id),
         "mode_label": GAME_MODE_NAMES[clampi(active_game_mode, 0, GAME_MODE_NAMES.size() - 1)],
+        "game_mode": active_game_mode,
         "won": won,
+        "win_team": win_team,
+        "local_id": local_id,
+        "entries": entries,
+        "team_scores": team_scores_out,
         "placement": maxi(1, local_placement),
         "total_pilots": maxi(1, entries.size()),
         "kills": kills,
@@ -7586,6 +8167,9 @@ func _leave_flight() -> void:
 func _return_to_title(message: String) -> void:
     _pending_kick_reason = ""
     _chat_rate_log.clear()
+    _inmatch_chat_rate_log.clear()
+    local_spectating = false
+    _spectate_target_id = 0
     _close_all_settings_overlays()
     bomber_view = false
     connection_generation += 1
@@ -7734,6 +8318,7 @@ func _peer_disconnected(id: int) -> void:
         for rem_id in lobby_peers:
             lobby_host_peer_id = int(rem_id)
             lobby_peers[rem_id]["is_host"] = true
+            lobby_peers[rem_id]["ready"] = true
             break
     # Clear any lobby WSO pairing pointing at disconnected pilot
     for pid in lobby_peers:
@@ -7874,6 +8459,10 @@ func _spawn_slot_position(slot: int, exclude_id: int = -1) -> Vector3:
 
 func _reset_player(state: Dictionary) -> void:
     var pid_self: int = int(state.get("id", 0))
+    var pending_t: int = int(state.get("pending_plane_type", -1))
+    if pending_t >= 0 and pending_t < TYPES.size() and pending_t != int(state.type):
+        state["pending_plane_type"] = -1
+        _apply_server_plane_swap(pid_self, state, pending_t)
     var node: Node3D = state.node
     var placed_on_runway := false
     if _is_tdm_mode():
@@ -8059,6 +8648,9 @@ func _local_add_kill_feed(killer_id: int, victim_id: int, weapon_name: String, a
         if victim_id == local_id:
             _local_kill_streak = 0
             _match_deaths += 1
+            _death_killer_name = _get_pilot_name(killer_id) if (killer_id > 0 and killer_id != local_id) else ""
+            _death_weapon_name = weapon_name
+            _death_until_sec = Time.get_ticks_msec() * 0.001 + CRASH_WATCH_SECONDS
             if killer_id > 0 and killer_id != local_id and not _is_realism_mode():
                 _local_nemesis_id = killer_id
                 if combat_hud:
@@ -8240,6 +8832,7 @@ func get_scoreboard_data() -> Dictionary:
         var deaths: int = int(cs.get("deaths", p.get("deaths", p.get("dt", 0))))
         var team: int = int(p.get("team", p.get("tm", 0)))
         var is_bot: bool = bool(p.get("is_bot", p.get("bot", false)))
+        var ping_ms_sb: int = -1 if is_bot else (_get_peer_ping_ms(id) if multiplayer.is_server() else int(p.get("ping_ms", -1)))
         var name_str: String = "Bot %02d" % (id - BOT_ID_BASE) if is_bot else _get_pilot_name(id)
         if id == local_id:
             name_str += " (You)"
@@ -8268,6 +8861,7 @@ func get_scoreboard_data() -> Dictionary:
             "gate": int(p.get("gate", p.get("g", 0))),
             "time": float(p.get("time", 0.0)),
             "is_bot": is_bot,
+            "ping_ms": ping_ms_sb,
         })
         
     if active_game_mode == GameMode.GATE_RACE:
@@ -8330,13 +8924,15 @@ func _update_scoreboard_display() -> void:
             text += "#%-4d %-20s %-14s %-8d %-8d %-10.1fs\n" % [rank, e.name, e.type, e.lap, e.gate, e.time]
             rank += 1
     else:
-        text += "%-5s %-18s %-14s %-8s %-6s %-6s %-6s %-6s %-7s\n" % ["RANK", "PILOT", "AIRCRAFT", "TEAM", "KILLS", "ASST", "DEATH", "K/D", "SCORE"]
+        text += "%-5s %-18s %-14s %-8s %-6s %-6s %-6s %-6s %-7s %-6s\n" % ["RANK", "PILOT", "AIRCRAFT", "TEAM", "KILLS", "ASST", "DEATH", "K/D", "SCORE", "PING"]
         text += "-------------------------------------------------------------------------------------------------\n"
         var rank := 1
         for e in data.entries:
             var team_str := "TEAM %d" % e.team if e.team > 0 else "SOLO"
             var kd_str := "%.1f" % float(e.kd)
-            text += "#%-4d %-18s %-14s %-8s %-6d %-6d %-6d %-6s %-7d\n" % [rank, e.name, e.type, team_str, e.kills, e.assists, e.deaths, kd_str, e.score]
+            var pg_val: int = int(e.get("ping_ms", -1))
+            var pg_str := "%dms" % pg_val if pg_val >= 0 else "--"
+            text += "#%-4d %-18s %-14s %-8s %-6d %-6d %-6d %-6s %-7d %-6s\n" % [rank, e.name, e.type, team_str, e.kills, e.assists, e.deaths, kd_str, e.score, pg_str]
             rank += 1
     scoreboard_label.text = text
 
@@ -9283,8 +9879,10 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
                 var last_p: Dictionary = combat_manager.active_projectiles[-1]
                 if int(last_p.get("id", 0)) == b_pid:
                     _spawn_client_bullet_rpc.rpc(b_pid, last_p.get("position", muzzle_pos), last_p.get("velocity", -p.node.global_basis.z * 850.0), is_cannon, float(last_p.get("max_lifetime", 1.2)))
-        if int(fire_res.get("hit_player_id", 0)) > 0:
+        var hit_pid_arc: int = int(fire_res.get("hit_player_id", 0))
+        if hit_pid_arc > 0:
             _notify_hit_confirm(id, is_cannon, bool(fire_res.get("killed", false)))
+            _notify_damage_dir(hit_pid_arc, id)
         elif fire_res.has("hit_pos"):
             var p_dmg: float = float(fire_res.get("damage", 10.0))
             var p_wpn_lbl: String = "Cannon" if is_cannon else "Guns"
@@ -9444,7 +10042,7 @@ func _physics_process(delta: float) -> void:
     if leaving:
         return
     if local_id > 0 and session_phase == SessionPhase.IN_MATCH:
-        var paused: bool = pause_menu.visible or (kbm_overlay != null and kbm_overlay.visible) or (video_overlay != null and video_overlay.visible) or leaving
+        var paused: bool = pause_menu.visible or (kbm_overlay != null and kbm_overlay.visible) or (video_overlay != null and video_overlay.visible) or (inmatch_chat_input != null and inmatch_chat_input.visible) or local_spectating or leaving
         # Customizable KBM Manual Overrides (default: S/W Pitch, A/D Roll, Q/E Yaw; arrow keys supported as secondary)
         var key_pitch := float(_kbm_pressed("PitchUp", Input.is_key_pressed(KEY_S)) or Input.is_key_pressed(KEY_DOWN)) - float(_kbm_pressed("PitchDown", Input.is_key_pressed(KEY_W)) or Input.is_key_pressed(KEY_UP))
         var key_roll := float(_kbm_pressed("RollRight", Input.is_key_pressed(KEY_D)) or Input.is_key_pressed(KEY_RIGHT)) - float(_kbm_pressed("RollLeft", Input.is_key_pressed(KEY_A)) or Input.is_key_pressed(KEY_LEFT))
@@ -9590,8 +10188,8 @@ func _physics_process(delta: float) -> void:
         if _is_local_wso():
             var pred_active_id: int = _local_active_predator_id()
             if pred_active_id > 0:
-                var p_key_pitch: float = float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP))
-                var p_key_yaw: float = float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)) - float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT))
+                var p_key_pitch: float = 0.0 if paused else (float(Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) - float(Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)))
+                var p_key_yaw: float = 0.0 if paused else (float(Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT)) - float(Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT)))
                 var p_pitch: float = clampf(_wso_pred_pitch + p_key_pitch, -1.0, 1.0)
                 var p_yaw: float = clampf(_wso_pred_yaw + p_key_yaw, -1.0, 1.0)
                 var p_boost: bool = not paused and (Input.is_key_pressed(KEY_SHIFT) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
@@ -9789,12 +10387,16 @@ func _physics_process(delta: float) -> void:
                     _damage_base_defenses_in_radius(bw_pos, 3.0, 9.0, bw_dmg, bw_owner, bw_wpn)
                 if ev_type == "bullet_hit":
                     var b_owner: int = int(ev.get("owner_id", ev.get("killer_id", 0)))
+                    var b_victim: int = int(ev.get("hit_player_id", ev.get("target_id", 0)))
                     if b_owner > 0:
                         _notify_hit_confirm(b_owner, bool(ev.get("is_cannon", false)), bool(ev.get("killed", false)))
+                        _notify_damage_dir(b_victim, b_owner)
                 elif ev_type == "missile_hit":
                     var m_owner: int = int(ev.get("owner_id", ev.get("killer_id", 0)))
+                    var m_victim: int = int(ev.get("hit_player_id", ev.get("target_id", 0)))
                     if m_owner > 0:
                         _notify_hit_confirm(m_owner, true, bool(ev.get("killed", false)))
+                        _notify_damage_dir(m_victim, m_owner)
                 elif ev_type == "bullet_water_splash":
                     var sp_pos: Vector3 = ev.get("pos", Vector3.ZERO)
                     var sp_cannon: bool = bool(ev.get("is_cannon", false))
@@ -9960,6 +10562,9 @@ func _physics_process(delta: float) -> void:
                 st["bs"] = int(cs.get("bounty_score", 0))
             if bool(p.get("on_friendly_runway", false)):
                 st["orw"] = true
+            var pg_i: int = _get_peer_ping_ms(id)
+            if pg_i >= 0:
+                st["pg"] = pg_i
             if is_rlm:
                 st["rm"] = true
                 if not cs.get("component_damage", {}).is_empty():
@@ -10307,13 +10912,19 @@ func _sample_visual_interp_buffer(v: Dictionary, render_t: float) -> Dictionary:
 
 func _set_visual_snapshot(id: int, state: Dictionary, snap_srv_t: float = -1.0) -> void:
     var visual: Dictionary = visuals[id]
+    var vis_type: int = int(state.get("t", visual.get("type", 0)))
+    if vis_type != int(visual.get("type", vis_type)) and is_instance_valid(visual.get("node")):
+        visual.node.queue_free()
+        visuals.erase(id)
+        _make_plane_visual(id, vis_type)
+        visual = visuals[id]
     var was_destroyed: bool = bool(visual.get("destroyed", false))
     var is_destroyed: bool = bool(state.get("destroyed", false))
     if not was_destroyed and is_destroyed and not multiplayer.is_server():
         _crash_explosion(visual.node.global_position)
-    visual.destroyed = is_destroyed
-    visual.crash_normal = state.get("cn", Vector3.ZERO)
-    var vis_type: int = int(state.get("t", visual.get("type", 0)))
+    visual["destroyed"] = is_destroyed
+    visual["crash_normal"] = state.get("cn", Vector3.ZERO)
+    visual["ping_ms"] = int(state.get("pg", -1))
     var def_mhp: float = float(PLANE_STATS.get(vis_type, {}).get("max_hp", 100.0))
     visual.hp = float(state.get("hp", def_mhp))
     visual.max_hp = float(state.get("max_hp", def_mhp))

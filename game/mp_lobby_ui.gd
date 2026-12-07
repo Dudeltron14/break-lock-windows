@@ -6,6 +6,9 @@ extends PanelContainer
 
 signal plane_selected(plane_idx: int)
 signal wso_pilot_selected(pilot_id: int)
+signal team_selected(team_pref: int)
+signal ready_toggled(is_ready: bool)
+signal kick_peer_requested(peer_id: int)
 signal bot_count_changed(count: int)
 signal bot_personality_changed(personality_idx: int)
 signal mode_changed(mode_idx: int)
@@ -31,6 +34,11 @@ var _bot_personality_row: HBoxContainer
 var _plane_select: OptionButton
 var _seat_select: OptionButton
 var _seat_pilot_ids: Array[int] = [0]
+var _team_row: HBoxContainer
+var _team_select: OptionButton
+var _dossier_label: Label
+var _ready_btn: Button
+var _local_ready: bool = false
 var _chat_log: RichTextLabel
 var _chat_input: LineEdit
 var _chat_send_btn: Button
@@ -293,6 +301,41 @@ func _build_ui() -> void:
 	)
 	seat_row.add_child(_seat_select)
 
+	_team_row = HBoxContainer.new()
+	_team_row.name = "TeamSelectRow"
+	lv.add_child(_team_row)
+	var team_lbl := Label.new()
+	team_lbl.text = "TEAM:"
+	team_lbl.custom_minimum_size.x = 140
+	team_lbl.add_theme_font_size_override("font_size", 14)
+	team_lbl.add_theme_color_override("font_color", Color("8bd9ff"))
+	_team_row.add_child(team_lbl)
+
+	_team_select = OptionButton.new()
+	_team_select.name = "LobbyTeamSelect"
+	_team_select.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_team_select.custom_minimum_size.y = 34
+	_team_select.add_item("AUTO-BALANCE", 0)
+	_team_select.add_item("BLUE SQUADRON (ATTACKERS)", 1)
+	_team_select.add_item("RED SQUADRON (DEFENDERS)", 2)
+	_team_select.item_selected.connect(func(idx: int):
+		if not _updating_ui:
+			team_selected.emit(_team_select.get_item_id(idx))
+	)
+	_team_row.add_child(_team_select)
+
+	var dossier_panel := PanelContainer.new()
+	dossier_panel.name = "LobbyDossierPanel"
+	dossier_panel.add_theme_stylebox_override("panel", _panel_style(Color(0.025, 0.055, 0.09, 0.90), Color(0.28, 0.48, 0.64, 0.55), 1, 5, 8))
+	lv.add_child(dossier_panel)
+	_dossier_label = Label.new()
+	_dossier_label.name = "LobbyDossierLabel"
+	_dossier_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dossier_label.add_theme_font_size_override("font_size", 11)
+	_dossier_label.add_theme_color_override("font_color", Color("cfe2f2"))
+	_dossier_label.text = "Select an airframe to inspect its role, hull, and weapons loadout."
+	dossier_panel.add_child(_dossier_label)
+
 	# Squadron Lobby Chat (replaces giant plane description box)
 	var chat_hdr := Label.new()
 	chat_hdr.text = "SQUADRON CHAT"
@@ -377,6 +420,17 @@ func _build_ui() -> void:
 
 	_start_btn = Button.new()
 	_start_btn.name = "StartMatch"
+	_ready_btn = Button.new()
+	_ready_btn.name = "ReadyToggle"
+	_ready_btn.text = "READY UP"
+	_ready_btn.custom_minimum_size = Vector2(165, 44)
+	_ready_btn.pressed.connect(func():
+		_local_ready = not _local_ready
+		_update_ready_btn_visual()
+		ready_toggled.emit(_local_ready)
+	)
+	ftr.add_child(_ready_btn)
+
 	_start_btn.theme_type_variation = &"PrimaryMenuButton"
 	_start_btn.text = "START MATCH"
 	_start_btn.custom_minimum_size = Vector2(220, 44)
@@ -442,6 +496,16 @@ func _build_ui() -> void:
 	cancel_load_btn.pressed.connect(func(): leave_lobby_requested.emit())
 	load_center.add_child(cancel_load_btn)
 
+func _update_ready_btn_visual() -> void:
+	if not is_instance_valid(_ready_btn):
+		return
+	if _local_ready:
+		_ready_btn.text = "READY ✓"
+		_ready_btn.modulate = Color(0.55, 1.0, 0.72)
+	else:
+		_ready_btn.text = "READY UP"
+		_ready_btn.modulate = Color(1.0, 0.88, 0.55)
+
 func _send_chat() -> void:
 	if not _chat_input:
 		return
@@ -489,8 +553,9 @@ func populate_maps(map_ids: Array[String], map_labels: Array[String]) -> void:
 		_map_select.add_item(lbl)
 	_updating_ui = false
 
-func set_dossier(_text: String) -> void:
-	pass
+func set_dossier(text: String) -> void:
+	if is_instance_valid(_dossier_label):
+		_dossier_label.text = text if not text.is_empty() else "Select an airframe to inspect its role, hull, and weapons loadout."
 
 func set_invite_url(code_or_url: String) -> void:
 	var raw := code_or_url.strip_edges()
@@ -567,8 +632,9 @@ func update_lobby(
 		_plane_select.selected = local_plane
 	if _seat_select:
 		_seat_select.clear()
-		_seat_pilot_ids = [0]
+		_seat_pilot_ids = [0, -1]
 		_seat_select.add_item("PILOT  ·  Fly Your Own Aircraft")
+		_seat_select.add_item("SPECTATOR  ·  Watch Live Pilots")
 		# Track which pilots already have a WSO (other than local_id)
 		var taken_pilots: Dictionary = {}
 		var peer_names: Dictionary = {}
@@ -578,13 +644,13 @@ func update_lobby(
 			var wof: int = int(p.get("wso_of", 0))
 			if wof > 0 and pid_i != local_id:
 				taken_pilots[wof] = pid_i
-		var sel_seat_idx := 0
+		var sel_seat_idx := 1 if local_wso_of == -1 else 0
 		for p in peers:
 			var pid_i: int = int(p.get("id", 0))
 			if pid_i <= 0 or pid_i == local_id:
 				continue
 			# Only allow riding with peers who are themselves Pilots (wso_of == 0) and don't have another WSO
-			if int(p.get("wso_of", 0)) > 0:
+			if int(p.get("wso_of", 0)) != 0:
 				continue
 			if taken_pilots.has(pid_i):
 				continue
@@ -595,13 +661,31 @@ func update_lobby(
 			if local_wso_of == pid_i:
 				sel_seat_idx = _seat_pilot_ids.size() - 1
 		_seat_select.selected = sel_seat_idx
-		_plane_select.disabled = (local_wso_of > 0)
+		_plane_select.disabled = (local_wso_of != 0)
+	var show_teams: bool = (mode_idx == 1 or mode_idx == 3 or mode_idx == 4) # Urban TDM, Realism TDM, Attack/Defend
+	if _team_row and _team_select:
+		_team_row.visible = show_teams
+		var local_team_pref := 0
+		for p in peers:
+			if int(p.get("id", 0)) == local_id:
+				local_team_pref = clampi(int(p.get("team_pref", 0)), 0, 2)
+				_local_ready = bool(p.get("ready", is_host))
+				break
+		_team_select.selected = local_team_pref
+		_team_select.disabled = (local_wso_of > 0)
+	_update_ready_btn_visual()
+	if _ready_btn:
+		_ready_btn.visible = not is_host
 	_start_btn.visible = is_host
 	_leave_btn.text = "CLOSE LOBBY" if is_host else "LEAVE LOBBY"
 	if not status_text.is_empty():
 		_status_label.text = status_text
 	else:
-		_status_label.text = "%d pilot(s) in lobby  ·  %d AI bot(s) queued" % [peers.size(), bot_count]
+		var ready_cnt := 0
+		for p in peers:
+			if bool(p.get("ready", bool(p.get("is_host", false)))):
+				ready_cnt += 1
+		_status_label.text = "%d/%d ready  ·  %d AI bot(s) queued" % [ready_cnt, peers.size(), bot_count]
 	_updating_ui = false
 
 	for c in _roster_box.get_children():
@@ -611,23 +695,40 @@ func update_lobby(
 		roster_names[int(peer.get("id", 0))] = str(peer.get("name", "Pilot"))
 	for peer in peers:
 		var row := PanelContainer.new()
+		var peer_id_i: int = int(peer.get("id", 0))
 		var is_p_host: bool = bool(peer.get("is_host", false))
 		var p_wso_of: int = int(peer.get("wso_of", 0))
+		var p_team_pref: int = clampi(int(peer.get("team_pref", 0)), 0, 2)
+		var p_ready: bool = bool(peer.get("ready", is_p_host))
 		row.add_theme_stylebox_override("panel", _panel_style(Color(0.05, 0.095, 0.145, 0.94), Color("ffcf55") if is_p_host else (Color("55e8a0") if p_wso_of > 0 else Color(0.24, 0.42, 0.56, 0.5)), 1, 4, 8))
 		var hb := HBoxContainer.new()
 		hb.add_theme_constant_override("separation", 10)
 		row.add_child(hb)
 
 		var name_l := Label.new()
-		name_l.text = str(peer.get("name", "Pilot")) + (" [HOST]" if is_p_host else "")
+		var team_tag := ""
+		if show_teams and p_wso_of == 0 and p_team_pref == 1:
+			team_tag = " [BLUE]"
+		elif show_teams and p_wso_of == 0 and p_team_pref == 2:
+			team_tag = " [RED]"
+		name_l.text = str(peer.get("name", "Pilot")) + (" [HOST]" if is_p_host else "") + team_tag
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_l.add_theme_font_size_override("font_size", 14)
-		name_l.add_theme_color_override("font_color", Color("ffdf80") if is_p_host else Color("fff9ed"))
+		var name_col := Color("ffdf80") if is_p_host else Color("fff9ed")
+		if show_teams and not is_p_host and p_wso_of == 0:
+			if p_team_pref == 1:
+				name_col = Color("7cc8ff")
+			elif p_team_pref == 2:
+				name_col = Color("ff8877")
+		name_l.add_theme_color_override("font_color", name_col)
 		hb.add_child(name_l)
 
 		var p_idx: int = clampi(int(peer.get("plane", 0)), 0, max(0, plane_short_names.size() - 1))
 		var plane_l := Label.new()
-		if p_wso_of > 0:
+		if p_wso_of == -1:
+			plane_l.text = "SPECTATOR"
+			plane_l.add_theme_color_override("font_color", Color("b8c8d8"))
+		elif p_wso_of > 0:
 			plane_l.text = "WSO -> %s" % str(roster_names.get(p_wso_of, "Pilot"))
 			plane_l.add_theme_color_override("font_color", Color("78ff9e"))
 		else:
@@ -636,11 +737,28 @@ func update_lobby(
 		plane_l.add_theme_font_size_override("font_size", 13)
 		hb.add_child(plane_l)
 
+		var p_ping: int = int(peer.get("ping_ms", -1))
+		if p_ping >= 0:
+			var ping_l := Label.new()
+			ping_l.text = "%dms" % p_ping
+			ping_l.add_theme_font_size_override("font_size", 11)
+			ping_l.add_theme_color_override("font_color", Color("55e8a0") if p_ping < 80 else (Color("ffcf40") if p_ping < 160 else Color("ff6655")))
+			hb.add_child(ping_l)
+
 		var st_l := Label.new()
-		st_l.text = "READY"
+		st_l.text = "READY" if p_ready else "NOT READY"
 		st_l.add_theme_font_size_override("font_size", 12)
-		st_l.add_theme_color_override("font_color", Color("55e8a0"))
+		st_l.add_theme_color_override("font_color", Color("55e8a0") if p_ready else Color("ffbb55"))
 		hb.add_child(st_l)
+
+		if is_host and not is_p_host and peer_id_i > 0 and peer_id_i != local_id:
+			var kick_btn := Button.new()
+			kick_btn.name = "Kick_%d" % peer_id_i
+			kick_btn.text = "KICK"
+			kick_btn.custom_minimum_size = Vector2(54, 24)
+			kick_btn.modulate = Color(1.0, 0.62, 0.58)
+			kick_btn.pressed.connect(func(): kick_peer_requested.emit(peer_id_i))
+			hb.add_child(kick_btn)
 
 		_roster_box.add_child(row)
 

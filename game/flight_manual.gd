@@ -18,7 +18,7 @@ MOUSE & KEYBOARD CONTROLS (DEFAULTS)
 • Flight Axes: W / S Pitch  ·  A / D Roll  ·  Q / E Yaw (rolling with A/D works smoothly alongside mouse aim).
 • Throttle & Speed: R Throttle Up  ·  C Throttle Down  ·  Hold Left Shift Afterburner Boost  ·  Hold Left Ctrl Airbrake / Wheel Brake.
 • Landing Gear & Reload: Press G to deploy/retract Landing Gear  ·  Press T to Reload primary weapon (Realism TDM).
-• Camera & HUD: Press V to toggle Cockpit / 3rd-Person view  ·  Hold Left Alt + Mouse to Free-Look  ·  Hold Tab for Scoreboard.
+• Camera & HUD: Press V to toggle Cockpit / 3rd-Person view  ·  Hold Left Alt + Mouse to Free-Look  ·  Press Tab to toggle Scoreboard  ·  Press H for In-Flight Controls Cheat-Sheet  ·  Press Enter for Squadron Chat  ·  F1–F4 Quick Radio Callouts.
 
 RUNWAY TAKEOFF, LANDING & AIRFIELD REARM
 • Takeoff: Apply full throttle (R + Shift) down the runway centerline. Once above takeoff speed, pull back smoothly to rotate and lift off, then press G to retract gear.
@@ -106,7 +106,7 @@ RADAR HARD DECK & FLARE SALVOS (X KEY)
 COMBAT ZONES & GAME MODES
 • Four Maps (all with dual opposing team runways & race ring circuits): Big Sur, Seattle, Alpine Canyon, and Pacific Archipelago.
 • Modes: Urban FFA, Urban TDM, Realism TDM (finite ammo/missiles/flares, component damage, visual/WSO spotting, airfield repair & rearm), and Attack / Defend (armored strike objectives resistant to guns/cannons — use Hydra rockets, GBU-31 bombs, Laser AGMs, or Predator FPV).
-• Scoring & Skin Progression: Hold Tab for the scoreboard (Kills +100, Assists +50, Shared WSO Crew Credit). Complete per-aircraft challenges in ACHIEVEMENTS to unlock 48 skins across Common, Rare, Epic, Legendary, and Mythic (Void Bloom) tiers.""",
+• Scoring & Skin Progression: Press Tab to toggle the scoreboard (Kills +100, Assists +50, Shared WSO Crew Credit). Complete per-aircraft challenges in ACHIEVEMENTS to unlock 48 skins across Common, Rare, Epic, Legendary, and Mythic (Void Bloom) tiers.""",
 	},
 	{
 		"id": "wso",
