@@ -122,3 +122,11 @@ static func list_saved_slots(map_id: String, validator: Callable) -> Array[Strin
 		if not read_course(map_id, validator, s).is_empty():
 			found.append(s)
 	return found
+
+static func delete_course(map_id: String, slot: String = DEFAULT_SLOT) -> bool:
+	var deleted := false
+	for path in _candidate_paths(map_id, slot):
+		if FileAccess.file_exists(path):
+			if DirAccess.remove_absolute(ProjectSettings.globalize_path(path)) == OK:
+				deleted = true
+	return deleted

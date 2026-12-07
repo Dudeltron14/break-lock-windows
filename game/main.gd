@@ -4170,6 +4170,17 @@ func _make_ui() -> void:
     map_select.name = "Course"
     map_select.custom_minimum_size.y = 40
     map.add_child(map_select)
+    var del_course_btn := Button.new()
+    del_course_btn.name = "DeleteSavedCourse"
+    del_course_btn.text = "DELETE SAVED COURSE"
+    del_course_btn.custom_minimum_size.y = 34
+    del_course_btn.add_theme_stylebox_override("normal", leave_normal.duplicate())
+    del_course_btn.add_theme_stylebox_override("hover", leave_hover.duplicate())
+    del_course_btn.add_theme_stylebox_override("pressed", leave_hover.duplicate())
+    del_course_btn.hide()
+    del_course_btn.pressed.connect(_delete_selected_saved_course)
+    map.add_child(del_course_btn)
+    map_select.item_selected.connect(func(_idx: int): _sync_delete_saved_course_btn())
     var host_mode_row := HBoxContainer.new()
     host_mode_row.name = "HostModeRow"
     host_mode_row.hide()
@@ -4763,7 +4774,33 @@ func _open_map() -> void:
                 map_select.set_item_metadata(map_select.item_count - 1, cmeta)
                 if active_map_id == cid and active_course_slot == slot_id:
                     map_select.select(map_select.item_count - 1)
+    _sync_delete_saved_course_btn()
     _show_step("MapScreen", map_select)
+
+func _sync_delete_saved_course_btn() -> void:
+    var btn := menu.get_node_or_null("Flow/MapScreen/DeleteSavedCourse") as Button
+    if btn == null or map_select == null or map_select.selected < 0:
+        if btn:
+            btn.hide()
+        return
+    var meta = map_select.get_item_metadata(map_select.selected)
+    btn.visible = (meta is Array and meta.size() >= 2 and bool(meta[1]))
+
+func _delete_selected_saved_course() -> void:
+    if map_loading or map_select == null or map_select.selected < 0:
+        return
+    var meta = map_select.get_item_metadata(map_select.selected)
+    if not (meta is Array) or meta.size() < 2 or not bool(meta[1]):
+        return
+    var cid: String = str(meta[0])
+    var slot: String = str(meta[2]) if meta.size() >= 3 else CourseStorage.DEFAULT_SLOT
+    if CourseStorage.delete_course(cid, slot):
+        if active_map_id == cid and active_course_slot == slot:
+            active_course_slot = CourseStorage.DEFAULT_SLOT
+        _open_map()
+        _set_status("Deleted saved course for %s." % _map_display_name(cid))
+    else:
+        _set_status("Could not delete saved course.")
 
 func _build_procedural_map_async(id: String) -> Node3D:
     var result_box := [null]
