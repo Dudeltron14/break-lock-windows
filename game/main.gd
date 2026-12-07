@@ -648,6 +648,7 @@ var rain_intensity: float = 0.0
 var _weather_was_raining := false
 var _lightning_cooldown: float = 16.0
 var _lightning_flash: float = 0.0
+var _pending_thunder_timer: float = -1.0
 var storm_rain: MeshInstance3D
 var map_weather_select: OptionButton
 var map_time_select: OptionButton
@@ -810,6 +811,11 @@ var _hud_toast_timer := 0.0
 func _show_hud_toast(msg: String) -> void:
     _hud_toast_text = msg
     _hud_toast_timer = 2.5
+    if flight_audio and not leaving:
+        if msg.begins_with("SQUADRON TAKEOFF IN "):
+            flight_audio.play_countdown_beep(false)
+        elif msg.begins_with("CLEARED FOR TAKEOFF"):
+            flight_audio.play_countdown_beep(true)
 
 @rpc("authority", "call_remote", "reliable")
 func _show_hud_toast_rpc(msg: String) -> void:
@@ -952,6 +958,8 @@ func _cycle_weapon_to(slot: int) -> void:
     local_weapon_slot = 2 if slot == 2 else pri
     var w_names := ["GUNS (LIGHT MG)", "CANNONS (HEAVY AUTOCANNON)", "MISSILES (HEAT / ORDNANCE)"]
     _show_hud_toast("ACTIVE WEAPON: %s" % w_names[local_weapon_slot])
+    if flight_audio and not leaving:
+        flight_audio.play_ui_switch(local_weapon_slot)
     if visuals.has(local_id):
         visuals[local_id]["selected_weapon"] = local_weapon_slot
     if multiplayer.is_server():
@@ -1067,6 +1075,8 @@ func _set_bomber_view(enabled: bool) -> void:
         if mouse_aim and visuals.has(local_id) and is_instance_valid(visuals[local_id].get("node")):
             mouse_aim.sync_to_plane_heading(visuals[local_id].node.global_transform)
     _apply_camera_visibility()
+    if flight_audio and not leaving:
+        flight_audio.play_ui_switch(2 if bomber_view else 1)
 
 func _toggle_bomber_view() -> void:
     _set_bomber_view(not bomber_view)
@@ -1092,6 +1102,8 @@ func _toggle_camera() -> void:
     else:
         first_person = false
     _apply_camera_visibility()
+    if flight_audio and not leaving:
+        flight_audio.play_ui_switch(1 if first_person else 0)
 
 func _notification(what: int) -> void:
     if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -1531,23 +1543,36 @@ func _apply_server_plane_swap(pid: int, state: Dictionary, new_type: int) -> voi
         visuals.erase(pid)
         _make_plane_visual(pid, nt)
 
-func _notify_damage_dir(victim_id: int, attacker_id: int) -> void:
+func _notify_damage_dir(victim_id: int, attacker_id: int, heavy: bool = false) -> void:
     if victim_id <= 0 or attacker_id <= 0 or attacker_id == victim_id:
         return
     var att_pos := Vector3.ZERO
-    if players.has(attacker_id) and is_instance_valid(players[attacker_id].get("node")):
-        att_pos = players[attacker_id].node.global_position
+    var src_pid: int = attacker_id
+    if not players.has(src_pid) and combat_manager and combat_manager.wso_states.has(src_pid):
+        src_pid = int(combat_manager.wso_states[src_pid].get("pilot_id", 0))
+    if players.has(src_pid) and is_instance_valid(players[src_pid].get("node")):
+        att_pos = players[src_pid].node.global_position
     if att_pos == Vector3.ZERO:
         return
-    if victim_id == local_id and combat_hud:
-        combat_hud.trigger_damage_indicator(att_pos)
+    if victim_id == local_id or (_is_local_wso() and victim_id == local_wso_of):
+        if combat_hud:
+            combat_hud.trigger_damage_indicator(att_pos)
+        if flight_audio and not leaving:
+            flight_audio.play_incoming_hit(heavy)
     elif _is_remote_human(victim_id):
-        _rpc_notify_damage_dir.rpc_id(victim_id, att_pos)
+        _rpc_notify_damage_dir.rpc_id(victim_id, att_pos, heavy)
+    if combat_manager:
+        for wid in combat_manager.wso_states:
+            var ws: Dictionary = combat_manager.wso_states[wid]
+            if int(ws.get("pilot_id", 0)) == victim_id and int(wid) != local_id and _is_remote_human(int(wid)):
+                _rpc_notify_damage_dir.rpc_id(int(wid), att_pos, heavy)
 
 @rpc("authority", "call_remote", "unreliable")
-func _rpc_notify_damage_dir(attacker_pos: Vector3) -> void:
+func _rpc_notify_damage_dir(attacker_pos: Vector3, heavy: bool = false) -> void:
     if combat_hud and not leaving:
         combat_hud.trigger_damage_indicator(attacker_pos)
+    if flight_audio and not leaving:
+        flight_audio.play_incoming_hit(heavy)
 
 func _open_inmatch_chat() -> void:
     if not inmatch_chat_input:
@@ -1575,6 +1600,8 @@ func _send_inmatch_chat(text: String, is_radio: bool = false) -> void:
     if multiplayer.is_server():
         if combat_hud:
             combat_hud.push_radio_message(sender_name, clean, is_radio)
+        if flight_audio and not leaving:
+            flight_audio.play_radio_squelch()
         if _is_net_peer():
             rpc_inmatch_chat_broadcast.rpc(sender_name, clean, is_radio)
     elif _is_net_peer():
@@ -1582,6 +1609,8 @@ func _send_inmatch_chat(text: String, is_radio: bool = false) -> void:
     else:
         if combat_hud:
             combat_hud.push_radio_message(sender_name, clean, is_radio)
+        if flight_audio and not leaving:
+            flight_audio.play_radio_squelch()
 
 @rpc("any_peer", "call_remote", "reliable")
 func rpc_inmatch_chat_send(text: String, is_radio: bool = false) -> void:
@@ -1599,6 +1628,8 @@ func rpc_inmatch_chat_send(text: String, is_radio: bool = false) -> void:
     var sender_name: String = _get_pilot_name(sid)
     if combat_hud and not is_dedicated:
         combat_hud.push_radio_message(sender_name, clean, is_radio)
+    if flight_audio and not is_dedicated and not leaving:
+        flight_audio.play_radio_squelch()
     if _is_net_peer():
         rpc_inmatch_chat_broadcast.rpc(sender_name, clean, is_radio)
 
@@ -1606,6 +1637,8 @@ func rpc_inmatch_chat_send(text: String, is_radio: bool = false) -> void:
 func rpc_inmatch_chat_broadcast(sender_name: String, text: String, is_radio: bool = false) -> void:
     if combat_hud and not leaving:
         combat_hud.push_radio_message(sender_name, text, is_radio)
+    if flight_audio and not leaving:
+        flight_audio.play_radio_squelch()
 
 func _open_manual_from_pause() -> void:
     if not manual_panel or not menu:
@@ -2410,6 +2443,8 @@ func _notify_aaa_fire(target_id: int, flak_pt: Vector3, was_hit: bool) -> void:
         if flight_audio and not leaving:
             flight_audio.play_bullet_whiz(flak_pt, true, prox)
             flight_audio.play_aaa_warning(was_hit)
+            if was_hit:
+                flight_audio.play_incoming_hit(true)
         if combat_hud:
             combat_hud.trigger_aaa_warning(was_hit)
     elif _is_remote_human(target_id):
@@ -2428,6 +2463,8 @@ func _rpc_notify_aaa_fire(flak_pt: Vector3, was_hit: bool) -> void:
     if flight_audio:
         flight_audio.play_bullet_whiz(flak_pt, true, 1.0 if was_hit else 0.78)
         flight_audio.play_aaa_warning(was_hit)
+        if was_hit:
+            flight_audio.play_incoming_hit(true)
     if combat_hud:
         combat_hud.trigger_aaa_warning(was_hit)
 
@@ -4242,6 +4279,15 @@ func _wire_ui_button_hover(node: Node) -> void:
         if is_instance_valid(btn) and btn.is_visible_in_tree() and not btn.disabled:
             _play_ui_hover_click(true)
     )
+    btn.pressed.connect(func():
+        if is_instance_valid(btn) and btn.is_visible_in_tree() and not btn.disabled:
+            _play_ui_confirm_click()
+    )
+
+func _play_ui_confirm_click() -> void:
+    if _ui_hover_player != null and _ui_hover_player.stream != null:
+        _ui_hover_player.pitch_scale = 1.24
+        _ui_hover_player.play()
 
 func _play_ui_hover_click(from_focus: bool = false) -> void:
     var now_ms := Time.get_ticks_msec()
@@ -5734,6 +5780,8 @@ func _show_unlock_toasts(unlocks: Array[Dictionary]) -> void:
     _ach_toast_label.text = "★ ACHIEVEMENT UNLOCKED [%s]: %s  →  %s SKIN!" % [u.plane_name, u.title, u.skin_name]
     _ach_toast.show()
     _ach_toast_timer = 5.0
+    if flight_audio:
+        flight_audio.play_achievement_chime()
 
 func _back_to_title() -> void:
     if map_loading:
@@ -5831,12 +5879,17 @@ func _process(delta: float) -> void:
     else:
         weather_clock = fposmod(weather_clock + delta, WEATHER_CYCLE_SECONDS)
     sky_update_clock += delta
-    # Subtle distant lightning flash during active heavy rain squalls
+    # Subtle distant lightning flash + delayed thunder during active heavy rain squalls
     if not is_dedicated and not busy and weather_intensity > 0.78:
         _lightning_cooldown -= delta
         if _lightning_cooldown <= 0.0:
             _lightning_cooldown = randf_range(14.0, 24.0)
             _lightning_flash = 1.0
+            _pending_thunder_timer = randf_range(0.55, 1.45)
+    if _pending_thunder_timer >= 0.0:
+        _pending_thunder_timer -= delta
+        if _pending_thunder_timer < 0.0 and flight_audio and _is_in_active_flight() and not leaving:
+            flight_audio.play_thunder()
     if _lightning_flash > 0.001:
         _lightning_flash = maxf(0.0, _lightning_flash - delta * 6.8)
         if sky_environment != null:
@@ -6086,6 +6139,8 @@ func _process(delta: float) -> void:
                     sheared[cid] = true
                     v["_sheared_parts"] = sheared
                     var sev_res: Dictionary = AirframeFracture.sever_part(plane, v.get("model_root"), cid)
+                    if flight_audio and not leaving:
+                        flight_audio.play_part_shear(plane.global_position)
                     if not sev_res.is_empty() and is_instance_valid(sev_res.get("node")):
                         _spawn_sheared_part_debris(Vector3(sev_res["world_pos"]), Basis(sev_res["basis"]), Vector3(part_check[3]), -plane.global_basis.z * float(v.get("speed", 60.0)), sev_res["node"])
                     else:
@@ -6257,6 +6312,8 @@ func _process(delta: float) -> void:
             if not audio_active:
                 _local_gun_trigger_held = false
                 _cached_rwr_locked = false
+                visual["_was_reloading"] = false
+                visual["_was_overheated"] = false
                 flight_audio.silence_all()
             else:
                 var forward: Vector3 = -visual.node.global_basis.z.normalized()
@@ -6273,7 +6330,39 @@ func _process(delta: float) -> void:
                     maxf(float(cd_aud.get(AirframeDamage.Component.LEFT_WING, 0.0)), float(cd_aud.get(AirframeDamage.Component.RIGHT_WING, 0.0))),
                     maxf(float(cd_aud.get(AirframeDamage.Component.TAIL, 0.0)), float(cd_aud.get(AirframeDamage.Component.FUSELAGE, 0.0)))
                 )
-                flight_audio.update_flight(float(visual.get("throttle", 0.5)), float(visual.get("speed", 0.0)), turn, maxf(0.0, -forward.y), first_person or _is_local_wso(), true, delta, aud_eng_w, aud_air_w)
+                var ab_aud_active: bool = bool(visual.get("boosting", false)) and float(visual.get("boost", 1.0)) > 0.02 and aud_eng_w < 0.90
+                flight_audio.update_flight(
+                    float(visual.get("throttle", 0.5)),
+                    float(visual.get("speed", 0.0)),
+                    turn,
+                    maxf(0.0, -forward.y),
+                    first_person or _is_local_wso(),
+                    true,
+                    delta,
+                    aud_eng_w,
+                    aud_air_w,
+                    ab_aud_active,
+                    float(visual.get("stall_ratio", 0.0)),
+                    float(visual.get("g_load", 1.0)),
+                    float(visual.get("g_stamina", 1.0)),
+                    bool(visual.get("on_ground", false)),
+                    bool(visual.get("braking", false)),
+                    float(visual.get("gear_progress", 0.0)),
+                    rain_intensity
+                )
+                var cur_gw: float = float(visual.get("gear_warn_timer", 0.0))
+                if cur_gw > 2.2 and float(visual.get("_prev_gw", 0.0)) <= 2.2 and not local_spectating:
+                    flight_audio.play_gear_overspeed()
+                visual["_prev_gw"] = cur_gw
+                var cur_ovr: bool = bool(visual.get("is_overheated", false))
+                if cur_ovr and not bool(visual.get("_was_overheated", false)) and not local_spectating and not _is_local_wso():
+                    flight_audio.play_gun_overheat()
+                visual["_was_overheated"] = cur_ovr
+                var cur_rl: bool = float(visual.get("reload_timer", 0.0)) > 0.01
+                var prev_rl: bool = bool(visual.get("_was_reloading", false))
+                if cur_rl != prev_rl and not local_spectating and not _is_local_wso():
+                    flight_audio.play_reload_sfx(not cur_rl)
+                visual["_was_reloading"] = cur_rl
                 # Offensive seeker tone (when local player has missiles selected and is acquiring or locked)
                 var my_wpn: int = int(visual.get("selected_weapon", visual.get("wpn", 0)))
                 var my_lk_st: int = int(visual.get("lock_state", visual.get("lk_st", 0)))
@@ -6660,6 +6749,8 @@ func _spawn_water_spray_puff(pos: Vector3, vel: Vector3, yaw: float, scale_mul: 
 func _spawn_bullet_water_splash(pos: Vector3, is_cannon: bool, in_vel: Vector3 = Vector3.ZERO) -> void:
     var sea_y: float = _current_sea_level()
     var surf := Vector3(pos.x, sea_y + 0.18, pos.z)
+    if flight_audio and local_id > 0 and not leaving:
+        flight_audio.play_water_splash(surf, is_cannon)
     var horiz_kick := Vector3(in_vel.x, 0.0, in_vel.z)
     if horiz_kick.length_squared() > 1.0:
         horiz_kick = horiz_kick.normalized() * (5.5 if is_cannon else 3.2)
@@ -8885,18 +8976,28 @@ func _local_add_kill_feed(killer_id: int, victim_id: int, weapon_name: String, a
                     combat_hud.nemesis_id = 0
                     combat_hud.push_score_popup("+150 REVENGE", Color("ff55ee"))
                     combat_hud.push_streak_banner("REVENGE KILL  +50", "ELIMINATED %s" % _get_pilot_name(victim_id).to_upper(), Color("ff55ee"))
+                    if flight_audio and not leaving:
+                        flight_audio.play_streak_fanfare()
                 elif victim_ace:
                     combat_hud.push_score_popup("+250 ACE BOUNTY", Color("ffcf40"))
                     combat_hud.push_streak_banner("ACE BOUNTY  +150", "DOWNED %s" % _get_pilot_name(victim_id).to_upper(), Color("ffcf40"))
+                    if flight_audio and not leaving:
+                        flight_audio.play_streak_fanfare()
                 else:
                     combat_hud.push_score_popup("+100 KILL", Color("ffdf70"))
                 if not _is_realism_mode() and not victim_ace and not is_revenge:
                     if _local_kill_streak == 3:
                         combat_hud.push_streak_banner("3-KILL STREAK", "HULL +35%  ·  FLARES & BOOST FULL", Color("44ff88"))
+                        if flight_audio and not leaving:
+                            flight_audio.play_streak_fanfare()
                     elif _local_kill_streak == 5:
                         combat_hud.push_streak_banner("ACE OVERDRIVE", "FAST RELOAD  ·  +150 BOUNTY ON YOU", Color("ffcf40"))
+                        if flight_audio and not leaving:
+                            flight_audio.play_streak_fanfare()
                     elif _local_kill_streak >= 6:
                         combat_hud.push_streak_banner("%d-KILL STREAK" % _local_kill_streak, "AIR SUPERIORITY", Color("ffcf40"))
+                        if flight_audio and not leaving:
+                            flight_audio.play_streak_fanfare()
         elif assist_ids.has(local_id) and combat_hud:
             combat_hud.push_score_popup("+50 ASSIST", Color("55ddff"))
         elif killer_id > 0 and killer_id != local_id and combat_hud and not _is_realism_mode():
@@ -10091,7 +10192,7 @@ func _fire_primary_tick(id: int, p: Dictionary, delta: float, space: PhysicsDire
         var hit_pid_arc: int = int(fire_res.get("hit_player_id", 0))
         if hit_pid_arc > 0:
             _notify_hit_confirm(id, is_cannon, bool(fire_res.get("killed", false)))
-            _notify_damage_dir(hit_pid_arc, id)
+            _notify_damage_dir(hit_pid_arc, id, is_cannon)
         elif fire_res.has("hit_pos"):
             var p_dmg: float = float(fire_res.get("damage", 10.0))
             var p_wpn_lbl: String = "Cannon" if is_cannon else "Guns"
@@ -10120,9 +10221,11 @@ func _server_fire_secondary(id: int) -> void:
     var launch_pos: Vector3 = _weapon_hardpoint_world(p, "missiles")
     var res: Dictionary = combat_manager.fire_secondary(id, launch_pos, -node.global_basis.z, p.velocity, players)
     if res.get("success", false):
-        _play_combat_sfx(node.global_position, "missile")
+        var p_type_sec: int = int(p.get("type", 0))
+        var sec_sfx: String = "bomb" if p_type_sec == 2 else ("rocket" if p_type_sec == 1 else "missile")
+        _play_combat_sfx(node.global_position, sec_sfx)
         if _is_net_peer() and multiplayer.is_server():
-            _play_combat_sfx_rpc.rpc(node.global_position, "missile")
+            _play_combat_sfx_rpc.rpc(node.global_position, sec_sfx)
 
 func _server_deploy_flares(id: int) -> void:
     if winner_id > 0 or takeoff_countdown > 0.0 or session_phase == SessionPhase.LOBBY or session_phase == SessionPhase.LOADING or session_phase == SessionPhase.POST_MATCH:
@@ -10607,14 +10710,15 @@ func _physics_process(delta: float) -> void:
                     var b_owner: int = int(ev.get("owner_id", ev.get("killer_id", 0)))
                     var b_victim: int = int(ev.get("hit_player_id", ev.get("target_id", 0)))
                     if b_owner > 0:
-                        _notify_hit_confirm(b_owner, bool(ev.get("is_cannon", false)), bool(ev.get("killed", false)))
-                        _notify_damage_dir(b_victim, b_owner)
+                        var b_is_can: bool = bool(ev.get("is_cannon", false))
+                        _notify_hit_confirm(b_owner, b_is_can, bool(ev.get("killed", false)))
+                        _notify_damage_dir(b_victim, b_owner, b_is_can)
                 elif ev_type == "missile_hit":
                     var m_owner: int = int(ev.get("owner_id", ev.get("killer_id", 0)))
                     var m_victim: int = int(ev.get("hit_player_id", ev.get("target_id", 0)))
                     if m_owner > 0:
                         _notify_hit_confirm(m_owner, true, bool(ev.get("killed", false)))
-                        _notify_damage_dir(m_victim, m_owner)
+                        _notify_damage_dir(m_victim, m_owner, true)
                 elif ev_type == "bullet_water_splash":
                     var sp_pos: Vector3 = ev.get("pos", Vector3.ZERO)
                     var sp_cannon: bool = bool(ev.get("is_cannon", false))
@@ -10662,10 +10766,10 @@ func _physics_process(delta: float) -> void:
                     elif ev_type == "missile_impact":
                         _damage_base_defenses_in_radius(ev_pos, 5.0, 14.0, 85.0, ev_owner, str(ev.get("weapon_name", "Missile")))
                         _damage_tankers_in_radius(ev_pos, 5.0, 14.0, 85.0, ev_owner, str(ev.get("weapon_name", "Missile")))
-                var should_explode: bool = bool(ev.get("killed", false)) or is_bomb_blast or ev_type == "missile_hit" or ev_type == "missile_impact" or ev_type == "missile_decoyed_detonation"
+                var should_explode: bool = bool(ev.get("killed", false)) or is_bomb_blast or ev_type == "missile_hit" or ev_type == "missile_impact" or ev_type == "missile_decoyed_detonation" or ev_type == "rocket_impact"
                 if should_explode:
                     var k_pos: Vector3 = ev.get("pos", Vector3.ZERO)
-                    var exp_scale: float = 5.5 if is_bomb_blast else 1.0
+                    var exp_scale: float = 5.5 if is_bomb_blast else (0.72 if ev_type == "rocket_impact" else 1.0)
                     _crash_explosion(k_pos, exp_scale)
                     if _is_net_peer() and multiplayer.is_server():
                         _crash_explosion.rpc(k_pos, exp_scale)
@@ -11206,9 +11310,18 @@ func _set_visual_snapshot(id: int, state: Dictionary, snap_srv_t: float = -1.0) 
     visual.selected_weapon = int(state.get("wpn", 0))
     visual.type = int(state.get("t", visual.get("type", 0)))
     visual.boost = float(state.get("b", 1.0))
-    visual.gate = int(state.get("g", 0))
+    var prev_gate_v: int = int(visual.get("gate", -1))
+    var prev_lap_v: int = int(visual.get("lap", -1))
+    var new_gate_v: int = int(state.get("g", 0))
+    var new_lap_v: int = int(state.get("lp", 0))
+    visual.gate = new_gate_v
     visual.time = float(state.get("time", 0.0))
-    visual.lap = int(state.get("lp", 0))
+    visual.lap = new_lap_v
+    if id == local_id and active_game_mode == GameMode.GATE_RACE and flight_audio and not leaving and prev_gate_v >= 0:
+        if new_lap_v > prev_lap_v:
+            flight_audio.play_gate_chime(true)
+        elif new_gate_v > prev_gate_v:
+            flight_audio.play_gate_chime(false)
     visual.boosting = bool(state.get("bst", false))
     visual.braking = bool(state.get("brk", false))
     visual["gear_deployed"] = bool(state.get("gd", false))
@@ -11441,6 +11554,10 @@ func _play_combat_sfx(world_pos: Vector3, sfx_type: String) -> void:
             flight_audio.play_gun(world_pos, true)
         "missile":
             flight_audio.play_missile_launch(world_pos)
+        "bomb":
+            flight_audio.play_bomb_release(world_pos)
+        "rocket":
+            flight_audio.play_rocket_salvo(world_pos)
         "flare":
             flight_audio.play_flare(world_pos)
 
@@ -11471,7 +11588,7 @@ func _play_local_hit_confirm(is_cannon: bool, is_kill: bool) -> void:
 func _scrape_feedback(world_position: Vector3, _normal: Vector3) -> void:
     preload("res://explosion_effect.gd").spawn(self, world_position)
     if flight_audio and local_id > 0 and not leaving:
-        flight_audio.play_explosion(world_position)
+        flight_audio.play_airframe_scrape(world_position)
 
 @rpc("authority", "call_remote", "unreliable")
 func _scrape_feedback_rpc(world_position: Vector3, normal: Vector3) -> void:

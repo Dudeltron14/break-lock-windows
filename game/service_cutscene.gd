@@ -59,7 +59,7 @@ var current_beat_label: String = ""
 
 func _ready() -> void:
 	_sfx_player = AudioStreamPlayer.new()
-	_sfx_player.bus = "Master"
+	_sfx_player.bus = "Engines" if AudioServer.get_bus_index("Engines") >= 0 else "Master"
 	_sfx_player.volume_db = -3.0
 	add_child(_sfx_player)
 	_build_sfx_bank()
@@ -153,6 +153,7 @@ func _synth_ready_fanfare() -> AudioStreamWAV:
 
 func _play_sfx(key: String) -> void:
 	if _sfx_player and _sfx_cache.has(key):
+		_sfx_player.bus = "Engines" if AudioServer.get_bus_index("Engines") >= 0 else "Master"
 		_sfx_player.stream = _sfx_cache[key]
 		_sfx_player.play()
 
