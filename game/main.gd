@@ -5010,7 +5010,7 @@ func _make_ui() -> void:
     var map := _flow_screen(flow, "MapScreen")
     _flow_label(map, "1 / 3    SELECT COMBAT ZONE", 23)
     _flow_label(map, "COAST & CAPTURED CITIES", 18)
-    _flow_label(map, "Select operational airspace; choose standard or custom course.", 14)
+    _flow_label(map, "Select your operational combat zone.", 14)
     map_select = OptionButton.new()
     map_select.fit_to_longest_item = false
     map_select.name = "Course"
@@ -5064,7 +5064,6 @@ func _make_ui() -> void:
     mp_host_mode_select.name = "HostGameMode"
     mp_host_mode_select.add_item("URBAN FFA (Free For All)", GameMode.URBAN_FFA)
     mp_host_mode_select.add_item("URBAN TDM (Team Deathmatch)", GameMode.URBAN_TDM)
-    mp_host_mode_select.add_item("GATE RACE (3-Lap Aerial Course)", GameMode.GATE_RACE)
     mp_host_mode_select.add_item("REALISM TDM (Ammo, Reload & Airfield Rearm)", GameMode.REALISM_TDM)
     mp_host_mode_select.add_item("ATTACK / DEFEND (Destroy Objectives)", GameMode.ATTACK_DEFEND)
     mp_host_mode_select.selected = 0
@@ -5180,7 +5179,6 @@ func _make_ui() -> void:
     mode_select.name = "GameMode"
     mode_select.add_item("URBAN FFA (Free For All)", GameMode.URBAN_FFA)
     mode_select.add_item("URBAN TDM (Team Deathmatch)", GameMode.URBAN_TDM)
-    mode_select.add_item("GATE RACE (3-Lap Aerial Course)", GameMode.GATE_RACE)
     mode_select.add_item("REALISM TDM (Ammo, Reload & Airfield Rearm)", GameMode.REALISM_TDM)
     mode_select.add_item("ATTACK / DEFEND (Destroy Objectives)", GameMode.ATTACK_DEFEND)
     mode_select.selected = 0
@@ -5405,13 +5403,6 @@ func _make_ui() -> void:
     _ach_toast.add_child(_ach_toast_label)
     _ach_toast.hide()
     layer.add_child(_ach_toast)
-    var edit_button := Button.new()
-    edit_button.name = "CourseEditor"
-    edit_button.text = "COURSE EDITOR"
-    edit_button.alignment = HORIZONTAL_ALIGNMENT_RIGHT
-    edit_button.custom_minimum_size.y = 36
-    edit_button.pressed.connect(func(): editor.open_editor())
-    actions.add_child(edit_button)
     _flow_label(actions, "SYSTEM", 12)
     actions.add_child(video_audio_btn)
     actions.add_child(controller_button)
@@ -5647,34 +5638,14 @@ func _open_map() -> void:
     if hp:
         hp.hide()
     map_select.clear()
-    map_select.add_item("BIG SUR  /  DEFAULT 5 GATES")
+    map_select.add_item("BIG SUR")
     map_select.set_item_metadata(0, ["big_sur", false])
-    for s_idx in CourseStorage.SLOTS.size():
-        var slot_id := CourseStorage.SLOTS[s_idx]
-        var saved_big_sur := _read_course("big_sur", slot_id)
-        if not saved_big_sur.is_empty():
-            var lbl := ("BIG SUR  /  MY SAVED %d GATES" % saved_big_sur.size()) if s_idx == 0 else ("BIG SUR  /  SLOT %d (%d GATES)" % [s_idx + 1, saved_big_sur.size()])
-            map_select.add_item(lbl)
-            var meta: Array = ["big_sur", true] if s_idx == 0 else ["big_sur", true, slot_id]
-            map_select.set_item_metadata(map_select.item_count - 1, meta)
-            if active_map_id == "big_sur" and active_course_slot == slot_id:
-                map_select.select(map_select.item_count - 1)
     for i in range(1, CityMaps.IDS.size()):
         var cid: String = CityMaps.IDS[i]
-        map_select.add_item(CityMaps.LABELS[i] + " / DEFAULT")
+        map_select.add_item(str(CityMaps.LABELS[i]))
         map_select.set_item_metadata(map_select.item_count - 1, [cid, false])
         if active_map_id == cid:
             map_select.select(map_select.item_count - 1)
-        for s_idx in CourseStorage.SLOTS.size():
-            var slot_id := CourseStorage.SLOTS[s_idx]
-            var saved_city := _read_course(cid, slot_id)
-            if not saved_city.is_empty():
-                var clbl: String = (str(CityMaps.LABELS[i]) + " / SAVED") if s_idx == 0 else ("%s / SAVED SLOT %d" % [CityMaps.LABELS[i], s_idx + 1])
-                map_select.add_item(clbl)
-                var cmeta: Array = [cid, true] if s_idx == 0 else [cid, true, slot_id]
-                map_select.set_item_metadata(map_select.item_count - 1, cmeta)
-                if active_map_id == cid and active_course_slot == slot_id:
-                    map_select.select(map_select.item_count - 1)
     _sync_delete_saved_course_btn()
     _show_step("MapScreen", map_select)
 
