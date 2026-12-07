@@ -10,6 +10,8 @@ __pycache__/
 /game/maps/*
 !/game/maps/seattle/
 .agents/
+.env
+.env.local
 *.tmp
 godot.bat
 godot.cmd
