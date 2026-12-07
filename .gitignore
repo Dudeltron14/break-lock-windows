@@ -5,6 +5,7 @@ __pycache__/
 *.log
 /release/*.exe
 /release/*.zip
+/release/*.pck
 # Aleph captures contain restricted Google imagery; never publish them.
 /game/maps/
 .agents/

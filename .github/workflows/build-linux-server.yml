@@ -102,6 +102,8 @@ jobs:
             echo "GAME_SERVER_URL secret not configured; server will pick up update via 5-min fallback poll."
             exit 0
           fi
+          # Allow GitHub Releases REST API CDN a few seconds to reflect the newly uploaded asset
+          sleep 8
           URL="${GAME_SERVER_URL%/}/api/admin/update"
           if [ -n "${SERVER_UPDATE_SECRET:-}" ]; then
             curl -fsS -X POST -H "Authorization: Bearer ${SERVER_UPDATE_SECRET}" "$URL"
