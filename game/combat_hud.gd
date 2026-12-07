@@ -1106,6 +1106,9 @@ func get_cockpit_feed_data() -> Dictionary:
 	telemetry_data["altitude_m"] = player_pos.y
 	telemetry_data["vertical_speed_mps"] = vsi
 	telemetry_data["g_load"] = g_val
+	telemetry_data["aoa_deg"] = float(local_visual_ref.get("aoa_deg", 0.0))
+	telemetry_data["g_stamina"] = float(local_visual_ref.get("g_stamina", 1.0))
+	telemetry_data["stall_ratio"] = float(local_visual_ref.get("stall_ratio", 0.0))
 	telemetry_data["heading_deg"] = fposmod(rad_to_deg(-euler.y), 360.0)
 	telemetry_data["pitch_deg"] = rad_to_deg(euler.x)
 	telemetry_data["roll_deg"] = rad_to_deg(euler.z)
@@ -1246,7 +1249,7 @@ func _flight_readout(tel: Dictionary) -> Array[String]:
 		match_line = "%02d:%02d   ·   K %d  A %d  D %d   ·   %s" % [int(seconds / 60.0), seconds % 60, int(local_visual_ref.get("kills", 0)), int(local_visual_ref.get("assists", 0)), int(local_visual_ref.get("deaths", 0)), match_mode_name]
 	if winner_id > 0:
 		match_line += "   ·   WINNER #%d" % winner_id
-	var flight_line := "HDG %03d°   ·   PITCH %+.0f°   ·   BANK %+.0f°   ·   %.1f G   ·   M %.2f" % [roundi(float(tel.get("heading_deg", 0.0))) % 360, float(tel.get("pitch_deg", 0.0)), float(tel.get("roll_deg", 0.0)), float(tel.get("g_load", 1.0)), float(tel.get("speed_kmh", 0.0)) / 1225.0]
+	var flight_line := "HDG %03d°  ·  PITCH %+.0f°  ·  BANK %+.0f°  ·  %.1f G  ·  AoA %+.0f°  ·  M %.2f" % [roundi(float(tel.get("heading_deg", 0.0))) % 360, float(tel.get("pitch_deg", 0.0)), float(tel.get("roll_deg", 0.0)), float(tel.get("g_load", 1.0)), float(tel.get("aoa_deg", 0.0)), float(tel.get("speed_kmh", 0.0)) / 1225.0]
 	var systems_line := "POWER %d%%   ·   BOOST %d%%   ·   ARMOR %d%%%s" % [roundi(float(tel.get("throttle", 0.0)) * 100.0), roundi(float(tel.get("boost", 0.0)) * 100.0), roundi(float(tel.get("armor_reduction", 0.0)) * 100.0), "   ·   AIRBRAKE" if tel.get("braking", false) else ("   ·   AFTERBURNER" if tel.get("boosting", false) else "")]
 	return [match_line, flight_line, systems_line]
 
@@ -1383,10 +1386,19 @@ func _draw() -> void:
 	# 7. Current Score Leader Widget
 	_draw_cockpit_leader_widget(leader_rect, layout, snap)
 	var lines: Array = snap.flight_readout
-	var strip := Rect2((vp_size.x - 430.0) * 0.5, readout_y, 430.0, 68.0 if not flight_notice.is_empty() else 52.0)
+	var strip := Rect2((vp_size.x - 480.0) * 0.5, readout_y, 480.0, 68.0 if not flight_notice.is_empty() else 52.0)
 	draw_rect(strip, COLOR_BACKING)
+	var g_abs_hud: float = absf(float(local_visual_ref.get("g_load", 1.0)))
+	var stl_hud: float = float(local_visual_ref.get("stall_ratio", 0.0))
+	var gst_hud: float = float(local_visual_ref.get("g_stamina", 1.0))
 	for i in lines.size():
-		draw_string(ThemeDB.fallback_font, strip.position + Vector2(0.0, 15.0 + i * 16.0), lines[i], HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 13, pal.accent)
+		var line_col: Color = pal.accent
+		if i == 1:
+			if g_abs_hud >= 8.5 or gst_hud <= 0.15:
+				line_col = Color(1.0, 0.30, 0.25, 0.98)
+			elif g_abs_hud >= 6.0 or stl_hud >= 0.42:
+				line_col = Color(1.0, 0.78, 0.24, 0.98)
+		draw_string(ThemeDB.fallback_font, strip.position + Vector2(0.0, 15.0 + i * 16.0), lines[i], HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 13, line_col)
 	if not flight_notice.is_empty():
 		draw_string(ThemeDB.fallback_font, strip.position + Vector2(0.0, 63.0), flight_notice, HORIZONTAL_ALIGNMENT_CENTER, strip.size.x, 12, pal.warn)
 	var l_hp: float = float(local_visual_ref.get("hp", 100.0))
@@ -3356,7 +3368,8 @@ func _draw_awacs_and_streak_overlays(plane_pos: Vector3, _plane_basis: Basis, vp
 	# 0b. Base AAA Flak Warning + Red Edge Hit Flash
 	top_y = _draw_aaa_warning_overlay(vp_size, top_y)
 
-	# 0c. Directional Incoming-Damage Arcs + Red Hit Edge Vignette
+	# 0c. Directional Incoming-Damage Arcs + Red Hit Edge Vignette + High-G/Stall Envelope Feedback
+	_draw_g_and_stall_effects(vp_size)
 	_draw_damage_indicators(vp_size)
 	_draw_radio_feed(vp_size)
 	_draw_perf_badge(vp_size)
@@ -3557,6 +3570,56 @@ func _draw_death_overlay(vp_size: Vector2) -> void:
 	draw_string(font, rect.position + Vector2(0.0, 24.0), title, HORIZONTAL_ALIGNMENT_CENTER, w, 16, Color(1.0, 0.38, 0.30))
 	draw_string(font, rect.position + Vector2(0.0, 44.0), sub, HORIZONTAL_ALIGNMENT_CENTER, w, 12, Color(0.96, 0.88, 0.78))
 	draw_string(font, rect.position + Vector2(0.0, 64.0), "RESPAWNING IN %.1fs..." % rem, HORIZONTAL_ALIGNMENT_CENTER, w, 11, Color(0.65, 0.88, 1.0))
+
+func _draw_g_and_stall_effects(vp_size: Vector2) -> void:
+	if local_visual_ref.is_empty() or bool(local_visual_ref.get("destroyed", false)):
+		return
+	var g_stamina: float = clampf(float(local_visual_ref.get("g_stamina", 1.0)), 0.0, 1.0)
+	var g_load: float = float(local_visual_ref.get("g_load", 1.0))
+	var stall_ratio: float = clampf(float(local_visual_ref.get("stall_ratio", 0.0)), 0.0, 1.0)
+	var on_ground: bool = bool(local_visual_ref.get("on_ground", false))
+	var font := ThemeDB.fallback_font
+	var cx: float = vp_size.x * 0.5
+
+	# Progressive blackout / redout tunnel-vision vignette
+	if g_stamina < 0.72:
+		var sev: float = clampf((0.72 - g_stamina) / 0.72, 0.0, 1.0)
+		var is_redout: bool = g_load < -0.5
+		var base_rgb: Color = Color(0.55, 0.04, 0.04) if is_redout else Color(0.01, 0.015, 0.025)
+		var max_band: float = minf(vp_size.x, vp_size.y) * lerpf(0.06, 0.28, sev)
+		for band_i in 4:
+			var frac: float = float(band_i + 1) / 4.0
+			var bw: float = max_band * frac
+			var ba: float = sev * (0.26 - float(band_i) * 0.045)
+			var bcol := Color(base_rgb.r, base_rgb.g, base_rgb.b, clampf(ba, 0.0, 0.72))
+			draw_rect(Rect2(0.0, 0.0, vp_size.x, bw), bcol)
+			draw_rect(Rect2(0.0, vp_size.y - bw, vp_size.x, bw), bcol)
+			draw_rect(Rect2(0.0, bw, bw, maxf(0.0, vp_size.y - bw * 2.0)), bcol)
+			draw_rect(Rect2(vp_size.x - bw, bw, bw, maxf(0.0, vp_size.y - bw * 2.0)), bcol)
+		if g_stamina < 0.28:
+			var veil_a: float = clampf((0.28 - g_stamina) / 0.28, 0.0, 1.0) * 0.58
+			draw_rect(Rect2(Vector2.ZERO, vp_size), Color(base_rgb.r, base_rgb.g, base_rgb.b, veil_a))
+		if g_stamina <= 0.14:
+			var flash_g: bool = (int(time_elapsed * 9.0) % 2) == 0
+			var g_col: Color = Color(1.0, 0.28, 0.22, 0.98) if flash_g else Color(1.0, 0.78, 0.26, 0.96)
+			var gw: float = 250.0
+			var gh: float = 28.0
+			var grect := Rect2(cx - gw * 0.5, vp_size.y * 0.62, gw, gh)
+			draw_rect(grect, Color(0.18, 0.02, 0.02, 0.88))
+			draw_rect(grect, g_col, false, 1.8)
+			var g_label: String = "REDOUT  ·  EASE STICK" if is_redout else "G-LOC  ·  EASE STICK"
+			draw_string(font, grect.position + Vector2(0.0, 19.0), g_label, HORIZONTAL_ALIGNMENT_CENTER, gw, 12, g_col)
+
+	# Soft Stall / High-AoA Caution Pill
+	if not on_ground and stall_ratio >= 0.42:
+		var pulse: float = 0.65 + 0.35 * sin(time_elapsed * 14.0)
+		var scol := Color(1.0, 0.72, 0.18, pulse)
+		var sw: float = 220.0
+		var sh: float = 24.0
+		var srect := Rect2(cx - sw * 0.5, vp_size.y * 0.62 + 34.0, sw, sh)
+		draw_rect(srect, Color(0.12, 0.08, 0.01, 0.80 * pulse))
+		draw_rect(srect, scol, false, 1.5)
+		draw_string(font, srect.position + Vector2(0.0, 16.5), "STALL  ·  HIGH AoA", HORIZONTAL_ALIGNMENT_CENTER, sw, 11, scol)
 
 func _draw_damage_indicators(vp_size: Vector2) -> void:
 	# Subtle red edge vignette on aircraft-vs-aircraft hit

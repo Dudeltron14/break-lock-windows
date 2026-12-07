@@ -517,22 +517,22 @@ const SKY_STOPS := [
 # Tokyo (Nishi-Shinjuku) baseline dimensions: bounds (925.39, 1034.55) m, default 5-gate course 1010.41 m -> 1.0x speed.
 const TOKYO_BOUNDS := Vector2(925.3927612304688, 1034.5491943359375)
 const TOKYO_COURSE_LENGTH := 1010.4116
-# Arcade handling tuned per silhouette on the Tokyo baseline (scaled 0.70x speed, +20% yaw/pitch agility).
+# War Thunder-inspired aerodynamic profiles per silhouette on the Tokyo baseline.
 const TOKYO_FLIGHT := [
-    {"cruise": 105.0, "max": 150.0, "pitch": 1.85, "roll": 3.65, "yaw": 0.56, "accel": 26.0, "boost": 18.0},
-    {"cruise": 127.4, "max": 182.0, "pitch": 1.56, "roll": 2.50, "yaw": 0.48, "accel": 26.6, "boost": 19.6},
-    {"cruise": 73.5, "max": 87.5, "pitch": 1.74, "roll": 3.40, "yaw": 0.52, "accel": 22.4, "boost": 15.4},
-    {"cruise": 136.5, "max": 199.5, "pitch": 1.86, "roll": 3.80, "yaw": 0.56, "accel": 29.4, "boost": 22.4},
-    {"cruise": 155.0, "max": 228.0, "pitch": 1.45, "roll": 2.40, "yaw": 0.44, "accel": 34.0, "boost": 28.0},
-    {"cruise": 128.0, "max": 184.0, "pitch": 2.05, "roll": 4.25, "yaw": 0.62, "accel": 29.0, "boost": 21.5},
+    {"cruise": 105.0, "max": 150.0, "pitch": 1.95, "roll": 3.85, "yaw": 0.58, "accel": 26.0, "boost": 18.0, "v_stall": 42.0, "v_compress": 128.0, "k_induced": 0.24, "alpha_crit_deg": 22.0, "pitch_resp": 8.5, "yaw_resp": 5.5, "roll_resp": 12.0},
+    {"cruise": 127.4, "max": 182.0, "pitch": 1.65, "roll": 2.65, "yaw": 0.48, "accel": 26.6, "boost": 19.6, "v_stall": 46.0, "v_compress": 145.0, "k_induced": 0.30, "alpha_crit_deg": 28.0, "pitch_resp": 7.8, "yaw_resp": 5.0, "roll_resp": 9.5},
+    {"cruise": 73.5, "max": 87.5, "pitch": 1.82, "roll": 3.55, "yaw": 0.52, "accel": 22.4, "boost": 15.4, "v_stall": 34.0, "v_compress": 82.0, "k_induced": 0.22, "alpha_crit_deg": 24.0, "pitch_resp": 9.0, "yaw_resp": 6.0, "roll_resp": 11.5},
+    {"cruise": 136.5, "max": 199.5, "pitch": 1.96, "roll": 3.90, "yaw": 0.58, "accel": 29.4, "boost": 22.4, "v_stall": 48.0, "v_compress": 162.0, "k_induced": 0.27, "alpha_crit_deg": 30.0, "pitch_resp": 8.0, "yaw_resp": 6.0, "roll_resp": 10.5},
+    {"cruise": 155.0, "max": 228.0, "pitch": 1.50, "roll": 2.50, "yaw": 0.44, "accel": 34.0, "boost": 28.0, "v_stall": 64.0, "v_compress": 150.0, "k_induced": 0.42, "alpha_crit_deg": 16.0, "pitch_resp": 5.5, "yaw_resp": 4.0, "roll_resp": 7.5},
+    {"cruise": 128.0, "max": 184.0, "pitch": 2.10, "roll": 4.25, "yaw": 0.62, "accel": 29.0, "boost": 21.5, "v_stall": 44.0, "v_compress": 152.0, "k_induced": 0.29, "alpha_crit_deg": 26.0, "pitch_resp": 9.2, "yaw_resp": 5.5, "roll_resp": 12.5},
 ]
 var FLIGHT := [
-    {"cruise": 105.0, "max": 150.0, "pitch": 1.85, "roll": 3.65, "yaw": 0.56, "accel": 26.0, "boost": 18.0},
-    {"cruise": 127.4, "max": 182.0, "pitch": 1.56, "roll": 2.50, "yaw": 0.48, "accel": 26.6, "boost": 19.6},
-    {"cruise": 73.5, "max": 87.5, "pitch": 1.74, "roll": 3.40, "yaw": 0.52, "accel": 22.4, "boost": 15.4},
-    {"cruise": 136.5, "max": 199.5, "pitch": 1.86, "roll": 3.80, "yaw": 0.56, "accel": 29.4, "boost": 22.4},
-    {"cruise": 155.0, "max": 228.0, "pitch": 1.45, "roll": 2.40, "yaw": 0.44, "accel": 34.0, "boost": 28.0},
-    {"cruise": 128.0, "max": 184.0, "pitch": 2.05, "roll": 4.25, "yaw": 0.62, "accel": 29.0, "boost": 21.5},
+    {"cruise": 105.0, "max": 150.0, "pitch": 1.95, "roll": 3.85, "yaw": 0.58, "accel": 26.0, "boost": 18.0, "v_stall": 42.0, "v_compress": 128.0, "k_induced": 0.24, "alpha_crit_deg": 22.0, "pitch_resp": 8.5, "yaw_resp": 5.5, "roll_resp": 12.0},
+    {"cruise": 127.4, "max": 182.0, "pitch": 1.65, "roll": 2.65, "yaw": 0.48, "accel": 26.6, "boost": 19.6, "v_stall": 46.0, "v_compress": 145.0, "k_induced": 0.30, "alpha_crit_deg": 28.0, "pitch_resp": 7.8, "yaw_resp": 5.0, "roll_resp": 9.5},
+    {"cruise": 73.5, "max": 87.5, "pitch": 1.82, "roll": 3.55, "yaw": 0.52, "accel": 22.4, "boost": 15.4, "v_stall": 34.0, "v_compress": 82.0, "k_induced": 0.22, "alpha_crit_deg": 24.0, "pitch_resp": 9.0, "yaw_resp": 6.0, "roll_resp": 11.5},
+    {"cruise": 136.5, "max": 199.5, "pitch": 1.96, "roll": 3.90, "yaw": 0.58, "accel": 29.4, "boost": 22.4, "v_stall": 48.0, "v_compress": 162.0, "k_induced": 0.27, "alpha_crit_deg": 30.0, "pitch_resp": 8.0, "yaw_resp": 6.0, "roll_resp": 10.5},
+    {"cruise": 155.0, "max": 228.0, "pitch": 1.50, "roll": 2.50, "yaw": 0.44, "accel": 34.0, "boost": 28.0, "v_stall": 64.0, "v_compress": 150.0, "k_induced": 0.42, "alpha_crit_deg": 16.0, "pitch_resp": 5.5, "yaw_resp": 4.0, "roll_resp": 7.5},
+    {"cruise": 128.0, "max": 184.0, "pitch": 2.10, "roll": 4.25, "yaw": 0.62, "accel": 29.0, "boost": 21.5, "v_stall": 44.0, "v_compress": 152.0, "k_induced": 0.29, "alpha_crit_deg": 26.0, "pitch_resp": 9.2, "yaw_resp": 5.5, "roll_resp": 12.5},
 ]
 
 const PLANE_STATS := {
@@ -562,6 +562,8 @@ func _update_map_speed() -> void:
     for i in TOKYO_FLIGHT.size():
         FLIGHT[i].cruise = TOKYO_FLIGHT[i].cruise * scale
         FLIGHT[i].max = TOKYO_FLIGHT[i].max * scale
+        FLIGHT[i].v_stall = TOKYO_FLIGHT[i].v_stall * scale
+        FLIGHT[i].v_compress = TOKYO_FLIGHT[i].v_compress * scale
 
 signal snapshot_sent
 signal snapshot_received
@@ -743,6 +745,7 @@ var look_yaw := 0.0
 var look_pitch := 0.0
 var previous_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var mouse_aim: RefCounted = preload("res://mouse_aim.gd").new()
+var _manual_roll_grace: float = 0.0
 var combat_manager: RefCounted = preload("res://combat.gd").new()
 var combat_hud: CombatHUD
 var projectile_visuals: Dictionary = {}
@@ -5737,13 +5740,15 @@ func _process(delta: float) -> void:
                 var turn_rate: float = prev_b.get_rotation_quaternion().angle_to(plane.global_basis.get_rotation_quaternion()) / maxf(0.008, delta)
                 v["prev_trail_basis"] = plane.global_basis
                 var spd_t: float = float(v.get("speed", 0.0))
-                var g_factor: float = clampf((turn_rate - 0.35) / 1.45, 0.0, 1.0) * clampf(spd_t / 65.0, 0.0, 1.0)
+                var g_vortex: float = clampf((absf(float(v.get("g_load", 1.0))) - 3.6) / 3.2, 0.0, 1.0)
+                var aoa_vortex: float = clampf((absf(float(v.get("aoa_deg", 0.0))) - 8.5) / 10.0, 0.0, 1.0)
+                var g_factor: float = maxf(maxf(g_vortex, aoa_vortex), clampf((turn_rate - 0.45) / 1.45, 0.0, 1.0)) * clampf(spd_t / 60.0, 0.0, 1.0)
                 var boost_f: float = 1.0 if bool(v.get("boosting", false)) else 0.0
                 # Realism High-Altitude Condensation Contrails (helps spot bogeys visually above 220m AGL)
                 var alt_agl_c: float = plane.global_position.y - _current_sea_level()
                 var contrail_k: float = clampf((alt_agl_c - (210.0 if _is_realism_mode() else 330.0)) / 140.0, 0.0, 1.0) * clampf(spd_t / 60.0, 0.0, 1.0)
-                var wing_w: float = lerpf(0.65, 2.35, maxf(maxf(g_factor, boost_f * 0.65), contrail_k * 0.85))
-                var wing_a: float = lerpf(0.32, 1.0, maxf(maxf(g_factor, boost_f * 0.75), contrail_k * 0.92))
+                var wing_w: float = lerpf(0.28, 2.45, maxf(maxf(g_factor, boost_f * 0.40), contrail_k * 0.85))
+                var wing_a: float = lerpf(0.06, 1.0, maxf(maxf(g_factor, boost_f * 0.35), contrail_k * 0.92))
                 v.trails[0].update_trail(left_tip, wing_w, wing_a)
                 v.trails[1].update_trail(right_tip, wing_w, wing_a)
                 v.trails[2].update_trail(exhaust, 1.0 + boost_f * 0.9 + contrail_k * 0.7, 0.7 + boost_f * 0.3)
@@ -8482,6 +8487,10 @@ func _reset_player(state: Dictionary) -> void:
     state.hp = state.get("max_hp", 100.0)
     state.destroyed = false
     state["spawn_invuln"] = 2.5
+    state["ang_vel"] = Vector3.ZERO
+    state["g_stamina"] = 1.0
+    state["aoa_deg"] = 0.0
+    state["stall_ratio"] = 0.0
     if combat_manager and pid_self > 0:
         combat_manager.destroy_wso_predator_for_pilot(pid_self)
         _sync_wso_state_to_clients()
@@ -10115,12 +10124,21 @@ func _physics_process(delta: float) -> void:
                     flight = _flight_controls(analog, keys)
                 else:
                     is_raw_stick = false
+                    if absf(keys.y) > 0.01:
+                        _manual_roll_grace = 0.45
+                    else:
+                        _manual_roll_grace = maxf(0.0, _manual_roll_grace - delta)
                     var instructor_cmd := Vector3.ZERO
                     if mouse_aim and visuals.has(local_id):
-                        var plane_node: Node3D = visuals[local_id].node
-                        # Mouse controls pitch + yaw only (zero auto-roll wobble); roll is manual via A/D.
-                        var mouse_yaw_only: bool = (not controller_primary) or first_person
-                        var aim_res: Dictionary = mouse_aim.update_mouse_aim(camera, plane_node.global_transform, delta, free_look, mouse_yaw_only)
+                        var lv_in: Dictionary = visuals[local_id]
+                        var plane_node: Node3D = lv_in.node
+                        # War Thunder Bank-to-Turn Instructor in 3rd-person; yaw-only in 1st-person cockpit
+                        var mouse_yaw_only: bool = first_person
+                        var in_ang_vel: Vector3 = lv_in.get("ang_vel", Vector3.ZERO)
+                        var in_alpha_rad: float = deg_to_rad(float(lv_in.get("aoa_deg", 0.0)))
+                        var in_ptype: int = clampi(int(lv_in.get("type", 0)), 0, FLIGHT.size() - 1)
+                        var in_alpha_crit: float = deg_to_rad(float(FLIGHT[in_ptype].get("alpha_crit_deg", 22.0)))
+                        var aim_res: Dictionary = mouse_aim.update_mouse_aim(camera, plane_node.global_transform, delta, free_look, mouse_yaw_only, in_ang_vel, in_alpha_rad, in_alpha_crit, _manual_roll_grace > 0.0, true)
                         instructor_cmd = Vector3(float(aim_res.get("pitch", 0.0)), float(aim_res.get("roll", 0.0)), float(aim_res.get("yaw", 0.0)))
 
                     var final_pitch: float = keys.x if keys.x != 0.0 else instructor_cmd.x
@@ -10565,6 +10583,18 @@ func _physics_process(delta: float) -> void:
             var pg_i: int = _get_peer_ping_ms(id)
             if pg_i >= 0:
                 st["pg"] = pg_i
+            var p_gst: float = float(p.get("g_stamina", 1.0))
+            if p_gst < 0.995:
+                st["gst"] = p_gst
+            var p_aoa: float = float(p.get("aoa_deg", 0.0))
+            if absf(p_aoa) > 0.2:
+                st["aoa"] = p_aoa
+            var p_stl: float = float(p.get("stall_ratio", 0.0))
+            if p_stl > 0.01:
+                st["stl"] = p_stl
+            var p_av: Vector3 = p.get("ang_vel", Vector3.ZERO)
+            if p_av.length_squared() > 0.0001:
+                st["av"] = p_av
             if is_rlm:
                 st["rm"] = true
                 if not cs.get("component_damage", {}).is_empty():
@@ -10799,10 +10829,34 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
     var target_fov: float = clampf(configured_fov + spd_fov_bonus + (5.5 if is_boosting else 0.0), 55.0, 115.0)
     camera.fov = target_fov if snap else lerpf(camera.fov, target_fov, 1.0 - exp(-10.0 * delta))
 
-    # Closer, punchier Top-Gun style chase camera (tight behind afterburners with crisp speed/boost sense)
+    # War Thunder horizon-stabilized, velocity-lag chase camera (aircraft visibly banks & pulls AoA against the horizon)
     var plane_up := plane.global_basis.y.normalized()
-    var chase_dist: float = 11.4 + (1.1 if is_boosting else 0.0)
-    var target := plane.global_position - forward * chase_dist + plane_up * 3.45
+    var raw_vel: Vector3 = lv.get("target_velocity", forward * spd_cam)
+    var vel_dir: Vector3 = raw_vel.normalized() if raw_vel.length_squared() > 25.0 else forward
+    var chase_dir: Vector3 = (vel_dir * 0.58 + forward * 0.42)
+    chase_dir = chase_dir.normalized() if chase_dir.length_squared() > 0.001 else forward
+    var g_cam: float = float(lv.get("g_load", 1.0))
+    var stall_cam: float = float(lv.get("stall_ratio", 0.0))
+
+    # Keep horizon ~82% upright in normal/banked/inverted flight; smoothly slerp to continuity-guarded loop_up through vertical loops
+    var horizon_up: Vector3 = Vector3.UP * 0.82 + plane_up * 0.18
+    horizon_up = horizon_up.normalized() if horizon_up.length_squared() > 0.01 else Vector3.UP
+    var vert_release: float = smoothstep(0.76, 0.94, absf(forward.y))
+    var loop_up: Vector3 = plane_up if (snap or plane_up.dot(camera.global_basis.y) >= 0.0) else -plane_up
+    var desired_up: Vector3 = horizon_up
+    if vert_release > 0.001:
+        var d_up: float = clampf(horizon_up.dot(loop_up), -1.0, 1.0)
+        if d_up < -0.95:
+            desired_up = (horizon_up + plane.global_basis.x * 0.12).normalized().slerp(loop_up, vert_release).normalized()
+        else:
+            desired_up = horizon_up.slerp(loop_up, vert_release).normalized()
+
+    var chase_dist: float = 12.6 + (1.6 if is_boosting else 0.0) + clampf((absf(g_cam) - 2.8) * 0.24, 0.0, 1.5)
+    var target := plane.global_position - chase_dir * chase_dist + desired_up * 3.15 + plane_up * 0.40
+    var buffet: float = maxf(clampf((stall_cam - 0.35) / 0.65, 0.0, 1.0) * 0.14, clampf((absf(g_cam) - 6.5) / 4.0, 0.0, 1.0) * 0.09)
+    if buffet > 0.002 and not snap:
+        var bt: float = float(Time.get_ticks_msec()) * 0.035
+        target += plane.global_basis.x * (sin(bt * 1.7) * buffet) + plane_up * (cos(bt * 2.3) * buffet * 0.85)
 
     if _speed_blur_rect:
         var blur_amt: float = 0.42 if is_boosting else 0.0
@@ -10812,14 +10866,20 @@ func _follow_camera(plane: Node3D, delta: float, snap: bool = false) -> void:
         if _speed_blur_mat:
             _speed_blur_mat.set_shader_parameter("intensity", blur_amt)
 
-    camera.global_position = target if snap else camera.global_position.lerp(target, 1.0 - exp(-20.0 * delta))
-    var look_pt := plane.global_position + forward * 33.6 + plane_up * 1.6
+    camera.global_position = target if snap else camera.global_position.lerp(target, 1.0 - exp(-11.5 * delta))
+    var look_pt := plane.global_position + chase_dir * 34.0 + desired_up * 1.4
     var heading := (look_pt - camera.global_position).normalized()
-    var base := Basis.looking_at(heading, plane_up)
+    var cam_up: Vector3 = desired_up - heading * desired_up.dot(heading)
+    if cam_up.length_squared() < 0.001:
+        cam_up = plane_up - heading * plane_up.dot(heading)
+    if cam_up.length_squared() < 0.001:
+        cam_up = camera.global_basis.y
+    cam_up = cam_up.normalized()
+    var base := Basis.looking_at(heading, cam_up)
     if absf(look_yaw) > 0.00001 or absf(look_pitch) > 0.00001:
         camera.global_basis = base * Basis(Vector3.UP, look_yaw) * Basis(Vector3.RIGHT, look_pitch)
     else:
-        camera.global_basis = base if snap else camera.global_basis.slerp(base, 1.0 - exp(-17.0 * delta))
+        camera.global_basis = base if snap else camera.global_basis.slerp(base, 1.0 - exp(-13.5 * delta))
 
 func _apply_local_snapshot(states: Dictionary) -> void:
     _highlight_snapshot_gate(states)
@@ -10973,6 +11033,10 @@ func _set_visual_snapshot(id: int, state: Dictionary, snap_srv_t: float = -1.0) 
     visual["is_ace"] = bool(state.get("ace", false))
     visual["bounty_score"] = int(state.get("bs", 0))
     visual["on_friendly_runway"] = bool(state.get("orw", false))
+    visual["g_stamina"] = float(state.get("gst", 1.0))
+    visual["aoa_deg"] = float(state.get("aoa", 0.0))
+    visual["stall_ratio"] = float(state.get("stl", 0.0))
+    visual["ang_vel"] = state.get("av", Vector3.ZERO)
     var gear_node: Node3D = visual.get("gear")
     if gear_node and is_instance_valid(gear_node):
         gear_node.set_progress(float(visual["gear_progress"]))
@@ -11227,6 +11291,10 @@ func _trigger_catastrophic_crash(state: Dictionary, crash_position: Vector3, nor
     state.respawn_in = CRASH_WATCH_SECONDS
     state.velocity = Vector3.ZERO
     state.speed = 0.0
+    state.ang_vel = Vector3.ZERO
+    state.g_stamina = 1.0
+    state.aoa_deg = 0.0
+    state.stall_ratio = 0.0
     state.out_time = 0.0
     state.controls = Vector3.ZERO
     state.throttle_target = 0.5
@@ -11423,6 +11491,27 @@ func _fly(state: Dictionary, delta: float) -> void:
         return
 
     state["on_ground"] = false
+    var prev_v_local: Vector3 = node.global_basis.inverse() * state.velocity
+    var v_fwd_aero: float = maxf(1.0, -prev_v_local.z)
+    var alpha: float = atan2(-prev_v_local.y, v_fwd_aero) # +alpha = nose above velocity vector
+    var beta: float = atan2(prev_v_local.x, v_fwd_aero)   # +beta = sideslip from right
+    var alpha_crit: float = deg_to_rad(float(handling.get("alpha_crit_deg", 22.0)))
+    var alpha_warn: float = alpha_crit * 0.72
+    var v_stall: float = float(handling.get("v_stall", 44.0))
+    var v_compress: float = float(handling.get("v_compress", 130.0))
+    var k_induced: float = float(handling.get("k_induced", 0.26))
+    var stall_aoa: float = clampf((absf(alpha) - alpha_warn) / maxf(0.05, alpha_crit - alpha_warn), 0.0, 1.0)
+    var stall_spd: float = clampf((v_stall * 1.12 - air_speed) / maxf(8.0, v_stall * 0.35), 0.0, 1.0)
+    var stall_ratio: float = maxf(stall_aoa, stall_spd)
+
+    # Corner-speed bell curve & distinct high-speed pitch/roll compression
+    var v_ratio: float = air_speed / maxf(1.0, float(handling.cruise))
+    var low_spd_auth: float = clampf(v_ratio * v_ratio, 0.24, 1.0)
+    var pitch_compress: float = 1.0 / (1.0 + pow(maxf(0.0, (air_speed - v_compress) / maxf(20.0, float(handling.max) * 0.48)), 2.2))
+    var roll_compress: float = 1.0 / (1.0 + 0.45 * pow(maxf(0.0, (air_speed - v_compress) / maxf(20.0, float(handling.max) * 0.55)), 2.0))
+    var g_stamina: float = float(state.get("g_stamina", 1.0))
+    var gloc_mult: float = 0.25 if g_stamina <= 0.05 else 1.0
+
     var roll_cmd := control.y * (1.0 - 0.25 * maxf(left_wing, right_wing)) + 0.18 * (right_wing - left_wing)
     if left_wing >= 0.98:
         roll_cmd -= 1.35
@@ -11430,42 +11519,101 @@ func _fly(state: Dictionary, delta: float) -> void:
         roll_cmd += 1.35
     var yaw_cmd := control.z * (1.0 - 0.35 * tail) + (0.20 * (engine_b - engine_a) if twin_engine else 0.0)
     var pitch_input: float = control.x * pitch_authority
+    # FBW / aerodynamic AoA envelope: smoothly taper pitch authority when pulling past alpha_crit (unloading always has 100% authority)
+    if (pitch_input > 0.0 and alpha > 0.0) or (pitch_input < 0.0 and alpha < 0.0):
+        var aoa_auth: float = clampf(1.0 - smoothstep(alpha_crit * 0.65, alpha_crit * 1.08, absf(alpha)), 0.08, 1.0)
+        pitch_input *= aoa_auth
     if tail >= 0.98:
         pitch_input += sin(state.time * 7.5) * 0.85
-    node.rotate_object_local(Vector3.RIGHT, pitch_input * (handling.pitch * turn_mult) * authority * delta)
-    node.rotate_object_local(Vector3.BACK, -roll_cmd * (handling.roll * turn_mult) * authority * delta)
-    var upright_assist: float = maxf(0.0, node.global_basis.y.y)
-    var assisted_yaw := clampf(-node.global_basis.x.y, -1.0, 1.0) * 0.65 * upright_assist
-    node.rotate_object_local(Vector3.UP, -(yaw_cmd + assisted_yaw) * (handling.yaw * turn_mult) * authority * delta)
+
+    # Per-axis rotational inertia (ang_vel = local pitch, yaw, roll in rad/s)
+    var q_stab: float = clampf(v_ratio * v_ratio, 0.30, 1.65)
+    var ang_vel: Vector3 = state.get("ang_vel", Vector3.ZERO)
+    var target_omega := Vector3(
+        pitch_input * (handling.pitch * turn_mult) * low_spd_auth * pitch_compress * gloc_mult,
+        -yaw_cmd * (handling.yaw * turn_mult) * low_spd_auth * pitch_compress * gloc_mult,
+        -roll_cmd * (handling.roll * turn_mult) * low_spd_auth * roll_compress * gloc_mult
+    )
+    var p_resp: float = float(handling.get("pitch_resp", 8.0))
+    var y_resp: float = float(handling.get("yaw_resp", 5.2))
+    var r_resp: float = float(handling.get("roll_resp", 10.8))
+    ang_vel.x = lerpf(ang_vel.x, target_omega.x, 1.0 - exp(-p_resp * delta))
+    ang_vel.y = lerpf(ang_vel.y, target_omega.y, 1.0 - exp(-y_resp * delta))
+    ang_vel.z = lerpf(ang_vel.z, target_omega.z, 1.0 - exp(-r_resp * delta))
+    # Weathervane stability (scales with dynamic pressure) + soft War Thunder stall nose-drop & roll buffet
+    ang_vel.x -= alpha * 2.8 * q_stab * delta
+    ang_vel.y -= beta * 2.6 * q_stab * delta
+    if stall_ratio > 0.15:
+        ang_vel.x -= 1.25 * stall_ratio * delta
+        ang_vel.z += sin(state.time * 13.5) * 0.42 * stall_ratio * delta
+    state["ang_vel"] = ang_vel
+
+    node.rotate_object_local(Vector3.RIGHT, ang_vel.x * delta)
+    node.rotate_object_local(Vector3.UP, ang_vel.y * delta)
+    node.rotate_object_local(Vector3.BACK, ang_vel.z * delta)
+
     var forward := -node.global_basis.z
-    var forward_speed: float = maxf(0.0, state.velocity.dot(forward))
-    # Symmetrical fighter airfoil + FBW auto-trim: lift counteracts gravity perpendicular to the
-    # flight axis at cruise+ airspeed regardless of roll (upright, knife-edge, or inverted),
-    # while gravity along the fuselage still drives realistic climb deceleration and dive acceleration,
-    # and slow airspeed below cruise naturally loses lift and sinks.
+    var plane_up := node.global_basis.y
+    var plane_right := node.global_basis.x
+    var v_local: Vector3 = node.global_basis.inverse() * state.velocity
+    var forward_speed: float = maxf(0.0, -v_local.z)
+    alpha = atan2(-v_local.y, maxf(1.0, forward_speed))
+    beta = atan2(v_local.x, maxf(1.0, forward_speed))
+
+    # Anisotropic wing lift (3.5x stronger than fuselage sideforce) + FBW 1G wings-level trim + soft post-stall plateau
     var wing_lift_mult: float = 1.0 - 0.24 * (left_wing + right_wing) * 0.5
     if left_wing >= 0.98 or right_wing >= 0.98:
         wing_lift_mult = maxf(0.22, wing_lift_mult - 0.45)
-    var lift_factor: float = minf(1.0, pow(forward_speed / (handling.cruise * 0.62), 2.0)) * wing_lift_mult
+    var q_norm: float = clampf(pow(forward_speed / maxf(1.0, float(handling.cruise)), 2.0), 0.05, 3.2)
+    var level_trim_factor: float = minf(1.0, pow(forward_speed / maxf(1.0, float(handling.cruise) * 0.62), 2.0)) * wing_lift_mult
     var gravity := Vector3.DOWN * 9.8
-    var grav_perp := gravity - forward * gravity.dot(forward)
-    var lift_vec := -grav_perp * lift_factor
+    var upright_dot: float = clampf(plane_up.y, 0.0, 1.0)
+    var trim_lift: Vector3 = plane_up * (9.8 * upright_dot * level_trim_factor)
+    # Wing lift from AoA (applied perpendicular to relative wind vel_dir so induced drag is never double-counted)
+    var abs_a: float = absf(alpha)
+    var eff_a: float = alpha if abs_a <= alpha_crit else signf(alpha) * (alpha_crit - (abs_a - alpha_crit) * 0.35)
+    var wing_lift_accel: float = sin(eff_a) * 2.25 * forward_speed * clampf(q_norm, 0.30, 1.20) * wing_lift_mult
+    var side_force_accel: float = -v_local.x * 0.85 * wing_lift_mult
+    var vel_dir_aero: Vector3 = state.velocity / air_speed if air_speed > 1.0 else forward
+    var lift_axis: Vector3 = plane_up - vel_dir_aero * plane_up.dot(vel_dir_aero)
+    lift_axis = lift_axis.normalized() if lift_axis.length_squared() > 0.001 else plane_up
+    var aero_lateral: Vector3 = lift_axis * wing_lift_accel + plane_right * side_force_accel
+
+    # Quadratic Induced Drag (realistic War Thunder energy bleed in sustained turns) + Transonic Wave Drag (dive overspeed!)
+    var cl_norm: float = clampf(abs_a / maxf(0.15, alpha_crit * 0.82), 0.0, 1.45)
+    var induced_drag: float = k_induced * 0.58 * cl_norm * cl_norm * (1.0 + 0.55 * stall_ratio) * clampf(float(handling.cruise) / maxf(air_speed, 35.0), 0.75, 1.50)
     var comp_drag: float = 0.14 * (left_wing + right_wing) * 0.5 + 0.08 * fuselage
-    var drag: float = drag_scale / (handling.cruise * handling.cruise) * air_speed + gear_drag + comp_drag
-    var brake: float = 0.32 if state.brake else 0.0
-    var acceleration: Vector3 = forward * (thrust_accel * state.throttle + boost_accel * burn) + lift_vec + gravity
-    acceleration -= state.velocity * (drag + brake)
-    acceleration -= (state.velocity - forward * forward_speed) * 4.8 # Airflow follows the fuselage with inertia.
-    var g_vec: Vector3 = acceleration + Vector3.UP * 9.8
-    state.g_load = clampf(g_vec.dot(node.global_basis.y) / 9.8, -4.0, 12.0)
-    # Stealth plane (type 2) boost temporarily breaks its 245 mph cap (up to ~1.38x) and smoothly bleeds back down when boost ends
-    var speed_cap: float = handling.max
+    var parasitic_drag: float = drag_scale / (handling.cruise * handling.cruise) * air_speed
+    var eff_max: float = float(handling.max)
     if int(state.type) == 2:
         if burn > 0.0:
-            speed_cap = handling.max * 1.38
-        elif state.speed > handling.max:
-            speed_cap = maxf(handling.max, state.speed - 18.0 * delta)
-    state.velocity = (state.velocity + acceleration * delta).limit_length(speed_cap)
+            eff_max = float(handling.max) * 1.38
+        elif state.speed > float(handling.max):
+            eff_max = maxf(float(handling.max), state.speed - 18.0 * delta)
+    var mach_onset: float = eff_max * 0.94
+    var wave_drag: float = 0.0
+    if air_speed > mach_onset:
+        wave_drag = 1.65 * pow((air_speed - mach_onset) / maxf(15.0, eff_max * 0.18), 2.0) / maxf(1.0, air_speed) * 40.0
+    var brake: float = 0.32 if state.brake else 0.0
+    var total_drag: float = parasitic_drag + induced_drag + wave_drag + gear_drag + comp_drag + brake
+
+    var acceleration: Vector3 = forward * (thrust_accel * state.throttle + boost_accel * burn) + trim_lift + aero_lateral + gravity
+    acceleration -= state.velocity * total_drag
+    var g_vec: Vector3 = acceleration + Vector3.UP * 9.8
+    state.g_load = clampf(g_vec.dot(plane_up) / 9.8, -4.5, 12.0)
+    # Pilot G-stamina (blackout above 5.5G, redout below -2.2G, steady recovery in normal G)
+    if state.g_load > 5.5:
+        g_stamina = maxf(0.0, g_stamina - ((state.g_load - 5.5) / 3.8) * 0.38 * delta)
+    elif state.g_load < -2.2:
+        g_stamina = maxf(0.0, g_stamina - ((-2.2 - state.g_load) / 2.2) * 0.40 * delta)
+    elif state.g_load >= -1.5 and state.g_load <= 4.5:
+        g_stamina = minf(1.0, g_stamina + 0.24 * delta)
+    state["g_stamina"] = g_stamina
+    state["aoa_deg"] = rad_to_deg(alpha)
+    state["stall_ratio"] = stall_ratio
+
+    # Safety structural ceiling (1.24x eff_max) — wave drag handles natural overspeed bleed in dives
+    state.velocity = (state.velocity + acceleration * delta).limit_length(eff_max * 1.24)
     state.speed = state.velocity.length()
     var previous := node.global_position
     node.position += state.velocity * delta

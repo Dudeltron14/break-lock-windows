@@ -158,34 +158,60 @@ static func project_aim_direction(
 	
 	return {"aim_dir": target_aim_dir, "cursor_world_pos": target_world_pos}
 
+static func _safe_slerp_dir(a: Vector3, b: Vector3, t: float, fallback_axis: Vector3) -> Vector3:
+	var an: Vector3 = a.normalized() if a.length_squared() > 1e-6 else Vector3.UP
+	var bn: Vector3 = b.normalized() if b.length_squared() > 1e-6 else an
+	var d: float = clampf(an.dot(bn), -1.0, 1.0)
+	if d > 0.9999:
+		return bn
+	if d < -0.985:
+		var nudge: Vector3 = (an + fallback_axis * 0.08).normalized()
+		return nudge.slerp(bn, clampf(t, 0.0, 1.0)).normalized()
+	return an.slerp(bn, clampf(t, 0.0, 1.0)).normalized()
+
 ## Tier 2: Pure Math Virtual Instructor Solver (Headless Compatible)
 static func solve_instructor(
 	plane_basis: Basis,
 	aim_direction: Vector3,
 	dt: float,
 	state: Dictionary = {},
-	yaw_only_horizontal: bool = false
+	yaw_only_horizontal: bool = false,
+	ang_vel: Vector3 = Vector3.ZERO,
+	alpha_rad: float = 0.0,
+	alpha_crit_rad: float = 0.42,
+	suppress_auto_level: bool = false,
+	use_rate_damp: bool = false
 ) -> Dictionary:
 	var right: Vector3 = plane_basis.x
 	var up: Vector3 = plane_basis.y
 	var forward: Vector3 = -plane_basis.z
-	
+	var rate_damp: bool = use_rate_damp or ang_vel.length_squared() > 1e-6
+
 	var dir_norm: Vector3 = aim_direction.normalized() if not aim_direction.is_zero_approx() else forward
-	
+
 	var dx: float = dir_norm.dot(right)
 	var dy: float = dir_norm.dot(up)
 	var dz: float = dir_norm.dot(forward)
-	
+
 	var total_err: float = acos(clampf(dz, -1.0, 1.0))
-	
-	# 1. Pitch PD (Kp = 2.4, Kd = 0.35)
+
+	# 1. Pitch PD (rate-damped with physical ang_vel.x when available)
 	var e_pitch: float = atan2(dy, dz)
 	var prev_pitch: float = float(state.get("prev_pitch_err", 0.0))
 	var d_pitch: float = (e_pitch - prev_pitch) / dt if dt > 0.0 else 0.0
 	state["prev_pitch_err"] = e_pitch
-	var pitch_cmd: float = clampf(2.4 * e_pitch + 0.35 * d_pitch, -1.0, 1.0)
-	
-	# Cockpit / first-person yaw-steering mode: horizontal mouse movement controls yaw directly, roll is manual (Q/E)
+	var pitch_cmd: float = clampf(2.5 * e_pitch - 0.42 * ang_vel.x, -1.0, 1.0) if rate_damp else clampf(2.4 * e_pitch + 0.35 * d_pitch, -1.0, 1.0)
+
+	# Soft AoA limiter (War Thunder Instructor prevents deep stall spin while preserving crisp pulls)
+	if alpha_crit_rad > 0.05:
+		var aoa_soft: float = alpha_crit_rad * 0.80
+		var aoa_cap: float = alpha_crit_rad * 0.94
+		if pitch_cmd > 0.0 and alpha_rad > aoa_soft:
+			pitch_cmd *= clampf((aoa_cap - alpha_rad) / maxf(0.03, aoa_cap - aoa_soft), 0.0, 1.0)
+		elif pitch_cmd < 0.0 and alpha_rad < -aoa_soft:
+			pitch_cmd *= clampf((aoa_cap + alpha_rad) / maxf(0.03, aoa_cap - aoa_soft), 0.0, 1.0)
+
+	# Cockpit / first-person yaw-steering mode: horizontal mouse movement controls yaw directly, roll is manual (A/D)
 	if yaw_only_horizontal:
 		var e_yaw_fp: float = atan2(dx, dz)
 		var prev_yaw_fp: float = float(state.get("prev_yaw_err", 0.0))
@@ -193,7 +219,7 @@ static func solve_instructor(
 		state["prev_yaw_err"] = e_yaw_fp
 		state["prev_roll_err"] = 0.0
 		state["w_btt"] = 0.0
-		var yaw_cmd_fp: float = clampf(2.4 * e_yaw_fp + 0.35 * d_yaw_fp, -1.0, 1.0)
+		var yaw_cmd_fp: float = clampf(2.2 * e_yaw_fp + 0.34 * ang_vel.y, -1.0, 1.0) if rate_damp else clampf(2.4 * e_yaw_fp + 0.35 * d_yaw_fp, -1.0, 1.0)
 		if total_err < 0.003:
 			pitch_cmd = 0.0
 			yaw_cmd_fp = 0.0
@@ -204,43 +230,52 @@ static func solve_instructor(
 			"total_err": total_err,
 			"w_btt": 0.0
 		}
-	
-	# 2. Bank-to-Turn vs Wings-Level Roll (Kp = 2.8, Kd = 0.35)
-	var e_roll_btt: float = atan2(dx, dy)
-	var e_roll_level: float = asin(clampf(right.y, -1.0, 1.0))
+
+	# 2. Smooth War Thunder Bank-to-Turn vs Wings-Level Roll (up-vector slerp + physical rate damping)
 	var vert_fade: float = clampf((0.95 - absf(forward.y)) / 0.10, 0.0, 1.0)
-	# Fade out auto-leveling during active pitch maneuvers or when inverted so pilots can perform clean 360-degree backflips/loops
-	var pitch_loop_fade: float = clampf((0.25 - absf(e_pitch)) / 0.15, 0.0, 1.0)
+	var pitch_loop_fade: float = clampf((0.28 - absf(e_pitch)) / 0.16, 0.0, 1.0)
 	var upright_fade: float = clampf((up.y - 0.15) / 0.35, 0.0, 1.0)
-	var level_weight: float = vert_fade * pitch_loop_fade * upright_fade
-	
-	var w_angle: float = smoothstep(0.035, 0.18, total_err)
+	var level_weight: float = 0.0 if suppress_auto_level else (vert_fade * pitch_loop_fade * upright_fade)
+
+	var w_angle: float = smoothstep(0.035, 0.16, total_err)
 	var w_lat: float = smoothstep(0.025, 0.12, absf(dx))
 	var w_btt: float = w_angle * w_lat
 	state["w_btt"] = w_btt
-	
-	var e_roll: float = w_btt * e_roll_btt + (1.0 - w_btt) * (e_roll_level * level_weight)
+
+	var lift_proj: Vector3 = dir_norm - forward * dz
+	var lift_dir: Vector3 = lift_proj.normalized() if lift_proj.length_squared() > 1e-5 else up
+	var base_up: Vector3 = _safe_slerp_dir(up, Vector3.UP, level_weight, right)
+	var desired_up: Vector3 = _safe_slerp_dir(base_up, lift_dir, w_btt, right)
+
+	var e_roll: float = atan2(desired_up.dot(right), desired_up.dot(up))
+	var e_roll_btt: float = atan2(lift_dir.dot(right), lift_dir.dot(up))
 	var prev_roll: float = float(state.get("prev_roll_err", 0.0))
 	var d_roll: float = (e_roll - prev_roll) / dt if dt > 0.0 else 0.0
 	state["prev_roll_err"] = e_roll
-	var roll_cmd: float = clampf(3.4 * e_roll + 0.35 * d_roll, -1.0, 1.0)
-	
-	# 3. Fine Yaw vs Coordinated Yaw (Kp = 2.0, Kd = 0.30)
+	# Note: positive roll_cmd produces negative ang_vel.z in _fly(), so +kd * ang_vel.z opposes roll rate.
+	var roll_cmd: float = clampf(2.9 * e_roll + 0.36 * ang_vel.z, -1.0, 1.0) if rate_damp else clampf(2.8 * e_roll + 0.32 * d_roll, -1.0, 1.0)
+
+	# Roll-in pitch gate: briefly ease pitch pull while rolling into a hard lateral turn
+	if w_btt > 0.35:
+		var roll_align: float = clampf(cos(e_roll_btt), 0.22, 1.0)
+		pitch_cmd *= lerpf(1.0, roll_align, smoothstep(0.35, 0.85, w_btt))
+
+	# 3. Fine Yaw vs Coordinated Rudder (rate-damped with physical ang_vel.y when available)
 	var e_yaw: float = atan2(dx, dz)
 	var prev_yaw: float = float(state.get("prev_yaw_err", 0.0))
 	var d_yaw: float = (e_yaw - prev_yaw) / dt if dt > 0.0 else 0.0
 	state["prev_yaw_err"] = e_yaw
-	
-	var yaw_fine: float = clampf(2.0 * e_yaw + 0.30 * d_yaw, -1.0, 1.0)
-	var yaw_coord: float = clampf(dx * 1.0, -0.5, 0.5)
+
+	var yaw_fine: float = clampf(1.9 * e_yaw + 0.32 * ang_vel.y, -1.0, 1.0) if rate_damp else clampf(2.0 * e_yaw + 0.30 * d_yaw, -1.0, 1.0)
+	var yaw_coord: float = clampf(dx * 0.75, -0.35, 0.35)
 	var yaw_cmd: float = lerpf(yaw_fine, yaw_coord, w_btt)
-	
+
 	# Settled micro-deadband
-	if total_err < 0.003 and absf(right.y) < 0.005:
+	if total_err < 0.003 and (suppress_auto_level or absf(right.y) < 0.005):
 		pitch_cmd = 0.0
 		roll_cmd = 0.0
 		yaw_cmd = 0.0
-	
+
 	return {
 		"pitch": pitch_cmd,
 		"roll": roll_cmd,
@@ -255,7 +290,12 @@ func update_mouse_aim(
 	pos_or_transform: Variant,
 	dt: float,
 	extra: Variant = null,
-	yaw_only_horizontal: bool = false
+	yaw_only_horizontal: bool = false,
+	ang_vel: Vector3 = Vector3.ZERO,
+	alpha_rad: float = 0.0,
+	alpha_crit_rad: float = 0.42,
+	suppress_auto_level: bool = false,
+	use_rate_damp: bool = false
 ) -> Dictionary:
 	var plane_basis := Basis.IDENTITY
 	var plane_pos := Vector3.ZERO
@@ -308,7 +348,7 @@ func update_mouse_aim(
 		cursor_world_pos = plane_pos + aim_dir * CONVERGENCE_DISTANCE
 		_pending_sync = false
 	
-	var solved := solve_instructor(plane_basis, aim_dir, dt, instructor_state, yaw_only_horizontal)
+	var solved := solve_instructor(plane_basis, aim_dir, dt, instructor_state, yaw_only_horizontal, ang_vel, alpha_rad, alpha_crit_rad, suppress_auto_level, use_rate_damp)
 	
 	return {
 		"pitch": solved.pitch,
