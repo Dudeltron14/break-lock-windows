@@ -777,8 +777,23 @@ static func _build_archipelago() -> Node3D:
 			if d < 1.35:
 				var falloff: float = pow(maxf(0.0, 1.0 - d * 0.78), 1.75)
 				var ih: float = -18.0 + falloff * (float(isl[3]) + n * 120.0)
-				if bool(isl[4]) and d < 0.34:
-					ih -= pow((0.34 - d) / 0.34, 1.35) * 235.0
+				if bool(isl[4]):
+					var ang: float = atan2(dz, dx)
+					var rim_jagged: float = 26.0 * sin(ang * 4.0 + 0.7) + 16.0 * cos(ang * 7.0 - 1.2) + 10.0 * sin(ang * 13.0 + 2.4)
+					# Raised craggy volcanic caldera rim peaking around d = 0.34
+					var rim_band: float = exp(-pow((d - 0.34) / 0.08, 2.0))
+					ih += rim_band * (44.0 + rim_jagged)
+					# Radial erosion gullies & volcanic chutes carved into the upper flank & inner walls
+					if d > 0.12 and d < 0.52:
+						var gully_mask: float = sin(clampf((d - 0.12) / 0.40, 0.0, 1.0) * PI)
+						var gully_v: float = absf(sin(ang * 9.0 + n * 4.5))
+						ih -= pow(1.0 - gully_v, 2.4) * 26.0 * gully_mask
+					# Deep steep-walled volcanic collapse caldera with warped non-circular bays & flat sunken floor at y=195m!
+					var d_warp: float = d * (1.0 + 0.22 * sin(ang * 3.0 + 0.6) + 0.13 * cos(ang * 5.0 - 1.3) + 0.06 * sin(ang * 8.0 + 2.1) + n * 0.24)
+					if d_warp < 0.34:
+						var cauldron_t: float = smoothstep(0.34, 0.15, d_warp)
+						var wall_crag: float = (sin(ang * 11.0 + d * 28.0) * 12.0 + cos(ang * 17.0 - d * 19.0) * 7.0) * sin(cauldron_t * PI)
+						ih = lerpf(ih, 195.0, cauldron_t) + wall_crag
 				rh = maxf(rh, ih)
 		return rh
 	var summit_pads: Array = [
@@ -789,6 +804,19 @@ static func _build_archipelago() -> Node3D:
 			var px: float = float(ds.x)
 			var pz: float = float(ds.z)
 			summit_pads.append({"x": px, "z": pz, "h": eval_raw_h.call(px, pz) - 2.5, "inner": 30.0, "outer": 64.0})
+
+	# Pre-locate the East Volcanic Coastal Cliff Waterfall Cove directly on the central island's shoreline
+	# so the heightmap carves a real recessed horseshoe lagoon + sheer 86m coastal headland bluff!
+	var wf_dir := Vector2(0.95, -0.32).normalized()
+	var wf_shore_xz := Vector2(0.0, -250.0) + wf_dir * 1160.0
+	for step_d in range(860, 1520, 10):
+		var cand := Vector2(0.0, -250.0) + wf_dir * float(step_d)
+		if float(eval_raw_h.call(cand.x, cand.y)) <= 1.5:
+			wf_shore_xz = cand
+			break
+	var wf_cove_xz := wf_shore_xz - wf_dir * 42.0
+	var wf_bluff_xz := wf_shore_xz - wf_dir * 145.0
+	var wf_right := Vector2(-wf_dir.y, wf_dir.x)
 
 	var heights := PackedFloat32Array()
 	heights.resize(grid * grid)
@@ -819,6 +847,25 @@ static func _build_archipelago() -> Node3D:
 				if sd < float(sp.outer):
 					var st_t: float = 1.0 - smoothstep(float(sp.inner), float(sp.outer), sd)
 					h = lerpf(h, float(sp.h), st_t * 0.96)
+			# Carve deeply recessed emerald horseshoe lagoon cove, sheer coastal cliff scarp & highland river gorge!
+			var wf_rel := Vector2(wx, wz) - wf_cove_xz
+			var wf_along := wf_rel.dot(wf_dir) # + seaward, - inland
+			var wf_lat := absf(wf_rel.dot(wf_right))
+			# 1) Deep recessed horseshoe bay cutting ~65m inland into the sandy coastline
+			var cove_ell := sqrt(pow(maxf(0.0, wf_along + 32.0) / 96.0, 2.0) + pow(wf_lat / 84.0, 2.0))
+			if wf_along > -52.0 and cove_ell < 1.38:
+				var cove_t := (1.0 - smoothstep(0.50, 1.38, cove_ell)) * smoothstep(-52.0, -8.0, wf_along)
+				h = lerpf(h, -7.0, cove_t * 0.98)
+			# 2) Flanking rocky headland shoulders & steep cliff scarp rising behind the basalt amphitheater wall
+			if wf_along <= -44.0 and wf_along > -245.0 and wf_lat < 195.0:
+				var scarp_rise := smoothstep(-44.0, -88.0, wf_along) * (1.0 - smoothstep(95.0, 195.0, wf_lat)) * (1.0 - smoothstep(-175.0, -245.0, wf_along))
+				var bluff_target := lerpf(78.0, 118.0, smoothstep(-68.0, -185.0, wf_along))
+				h = lerpf(h, maxf(h, bluff_target), scarp_rise * 0.92)
+			# 3) Highland mountain river gorge/notch feeding straight down from the volcanic slope to the upper waterfall lip!
+			if wf_along < -46.0 and wf_along > -220.0 and wf_lat < 46.0:
+				var gorge_t := (1.0 - smoothstep(10.0, 44.0, wf_lat)) * smoothstep(-42.0, -64.0, wf_along) * (1.0 - smoothstep(-185.0, -220.0, wf_along))
+				var river_bed_h := lerpf(74.0, 112.0, clampf((-wf_along - 50.0) / 145.0, 0.0, 1.0))
+				h = lerpf(h, minf(h, river_bed_h), gorge_t * 0.92)
 			# Prevent shallow sandbar z-fighting coplanar with WaterPlane at y = 0.0
 			if absf(h) < 1.35:
 				h = -2.2 if h < 0.15 else 1.85
@@ -834,6 +881,8 @@ static func _build_archipelago() -> Node3D:
 	tmat.set_shader_parameter("water_level", 0.0)
 	tmat.set_shader_parameter("snow_line", 480.0)
 	tmat.set_shader_parameter("shore_height", 16.0)
+	tmat.set_shader_parameter("volcano_center", Vector2(0.0, -250.0))
+	tmat.set_shader_parameter("volcano_radius", 435.0)
 	root.add_child(_build_terrain_node(heights, grid, world_w, world_h, tmat))
 
 	_add_water_plane(root, world_w * 1.4, world_h * 1.4, 0.0, Color(0.02, 0.14, 0.28), Color(0.06, 0.38, 0.48))
@@ -877,48 +926,41 @@ static func _build_archipelago() -> Node3D:
 
 	# Flavor Asset #1: Active Caldera Magma Vent & Volcanic Steam/Ash Plume inside Central Crater
 	var crater_y: float = _sample_target_y(heights, grid, world_w, world_h, 0.0, -250.0, 24.0)
-	MapAssets.build_caldera_magma_vent(root, Vector3(0.0, crater_y - 1.5, -250.0), 128.0)
-	arch_keepouts.append(Vector3(0.0, -250.0, 165.0))
+	MapAssets.build_caldera_magma_vent(root, Vector3(0.0, crater_y - 2.0, -250.0), 152.0)
+	arch_keepouts.append(Vector3(0.0, -250.0, 390.0))
 
 	# Flavor Asset #2: Fly-Through Volcanic Basalt Sea Arch ("Needle Arch") in wide-open SW coastal strait (well clear of carriers)
 	var arch_pos: Vector3 = _find_open_water_pos(heights, grid, world_w, world_h, -1040.0, 1280.0, 0.0, 125.0, 3.0)
 	MapAssets.build_basalt_sea_arch(root, arch_pos, 0.42, 116.0, 82.0)
 
-	# Flavor Asset #3: Cascading Tropical Cliffside Waterfall & Turquoise Plunge Pool (East seaward volcanic cliff into open cove water!)
-	var wf_dir := Vector2(0.95, -0.32).normalized()
-	var wf_bot_xz := Vector2(0.0, -250.0) + wf_dir * 1360.0
-	for step_d in range(740, 1620, 12):
-		var cand := Vector2(0.0, -250.0) + wf_dir * float(step_d)
-		var ch: float = _sample_target_y(heights, grid, world_w, world_h, cand.x, cand.y, 4.0)
-		if ch <= -1.5:
-			wf_bot_xz = cand + wf_dir * 14.0
-			break
-	var wf_top_xz := wf_bot_xz - wf_dir * 95.0
-	var wf_top_y: float = maxf(64.0, _sample_target_y(heights, grid, world_w, world_h, wf_top_xz.x, wf_top_xz.y, 8.0) + 16.0)
+	# Flavor Asset #3: Cascading Tropical Cliffside Waterfall & Emerald Horseshoe Cove (carved right into the East island cliff!)
+	var wf_bot_xz := wf_cove_xz - wf_dir * 4.0
+	var wf_top_xz := wf_cove_xz - wf_dir * 74.0
+	var wf_top_y: float = 78.0
 	MapAssets.build_tropical_waterfall(
 		root,
 		Vector3(wf_top_xz.x, wf_top_y, wf_top_xz.y),
 		Vector3(wf_bot_xz.x, 0.0, wf_bot_xz.y),
-		42.0
+		40.0
 	)
-	arch_keepouts.append(Vector3(wf_top_xz.x, wf_top_xz.y, 88.0))
-	arch_keepouts.append(Vector3(wf_bot_xz.x, wf_bot_xz.y, 88.0))
+	# Tight keepouts strictly inside the gorge/cove water so natural jungle frames the cliff rim cleanly (no bald halo!)
+	arch_keepouts.append(Vector3(wf_top_xz.x, wf_top_xz.y, 44.0))
+	arch_keepouts.append(Vector3(wf_bot_xz.x, wf_bot_xz.y, 52.0))
 
 	# Flavor Asset #4: Half-Submerged WWII Battleship Wreck on a coral lagoon reef off South Atoll
 	var wreck_pos: Vector3 = _find_open_water_pos(heights, grid, world_w, world_h, 580.0, 1280.0, 0.0, 105.0, 2.5)
 	MapAssets.build_battleship_wreck(root, wreck_pos, -0.65)
 
-	# Flavor Asset #5: Headland Striped Lighthouse with Rotating Volumetric Beacon on South Atoll western bluff
+	# Flavor Asset #5: Headland Striped Lighthouse Compound on South Atoll rocky western coastal promontory (jutting right into the ocean surf!)
 	var lh_dir := Vector2(-0.88, -0.47).normalized()
-	var lh_xz := Vector2(120.0, 1720.0) + lh_dir * 380.0
-	for step_d in range(220, 560, 12):
+	var lh_xz := Vector2(120.0, 1720.0) + lh_dir * 460.0
+	for step_d in range(260, 760, 10):
 		var cand := Vector2(120.0, 1720.0) + lh_dir * float(step_d)
 		var ch: float = _sample_target_y(heights, grid, world_w, world_h, cand.x, cand.y, 4.0)
-		if ch <= 18.0:
-			lh_xz = cand
+		if ch <= -1.8:
+			lh_xz = cand + lh_dir * 8.0
 			break
-	var lh_y: float = maxf(10.0, _sample_target_y(heights, grid, world_w, world_h, lh_xz.x, lh_xz.y, 8.0))
-	MapAssets.build_coastal_lighthouse(root, Vector3(lh_xz.x, lh_y, lh_xz.y), 0.55)
+	MapAssets.build_coastal_lighthouse(root, Vector3(lh_xz.x, 0.0, lh_xz.y), atan2(lh_dir.x, lh_dir.y))
 	arch_keepouts.append(Vector3(lh_xz.x, lh_xz.y, 58.0))
 
 	# Flavor Asset #6: Sheltered Bay Harbor Pier, Cranes & Overwater Logistics Docks (SE Island SW sheltered cove into open water!)

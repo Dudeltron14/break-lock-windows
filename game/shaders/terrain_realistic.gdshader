@@ -11,6 +11,8 @@ uniform float snow_line = 380.0;
 uniform float snow_blend = 140.0;
 uniform float shore_height = 14.0;
 uniform float urban_grid_strength = 0.0;
+uniform vec2 volcano_center = vec2(0.0, 0.0);
+uniform float volcano_radius = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -109,28 +111,67 @@ void fragment() {
 	float rock_t = smoothstep(0.18, 0.44, slope + (macro_n - 0.5) * 0.14);
 	col = mix(col, rock_layered, rock_t);
 
+	// Optional volcanic caldera zone (Pacific Archipelago): transitions jungle -> volcanic scree -> stratified charred basalt cliffs + inward crater underglow
+	float volc_rock = 0.0;
+	vec3 volc_emit = vec3(0.0);
+	if (volcano_radius > 1.0) {
+		vec2 v_delta = v_world_pos.xz - volcano_center;
+		float vdist = length(v_delta);
+		vec2 to_center = (vdist > 0.01) ? (-v_delta / vdist) : vec2(0.0);
+		float inward_face = clamp(dot(normalize(vec2(wn.x, wn.z) + vec2(1e-5)), to_center), 0.0, 1.0);
+		float v_n = vdist + (macro_n - 0.5) * volcano_radius * 0.28 + (detail_n - 0.5) * volcano_radius * 0.10;
+		float ash_t = 1.0 - smoothstep(volcano_radius * 0.62, volcano_radius * 1.08, v_n);
+		float inner_t = 1.0 - smoothstep(volcano_radius * 0.36, volcano_radius * 0.72, v_n);
+
+		// Fractured non-periodic volcanic basalt & ash dusting (zero artificial contour stripes!)
+		float v_strata = fbm(vec2(v_world_pos.x * 0.008 - v_world_pos.z * 0.006, h * 0.032 + rock_macro * 1.8));
+		float strata_ledge = smoothstep(0.46, 0.78, v_strata);
+		float sharp_crack = smoothstep(0.22, 0.66, rock_detail);
+		vec3 volcanic_scree = mix(vec3(0.11, 0.10, 0.095), vec3(0.19, 0.165, 0.15), detail_n);
+		vec3 basalt_dark = vec3(0.048, 0.048, 0.056);
+		vec3 basalt_face = vec3(0.125, 0.122, 0.130);
+		vec3 ash_dust = vec3(0.205, 0.192, 0.184);
+		vec3 obsidian_wall = mix(basalt_dark, basalt_face, 0.30 + 0.70 * sharp_crack);
+		obsidian_wall = mix(obsidian_wall, ash_dust, strata_ledge * 0.32 + smoothstep(0.65, 0.90, rock_detail) * 0.22 + (1.0 - slope) * 0.20);
+		obsidian_wall *= 0.80 + 0.34 * rock_macro;
+
+		col = mix(col, volcanic_scree, ash_t * 0.94);
+		col = mix(col, obsidian_wall, clamp(inner_t + ash_t * slope * 0.92, 0.0, 1.0));
+		volc_rock = ash_t;
+
+		// Tight warm molten bounce ONLY on steep inward-facing lower caldera cliff walls (never muddying flat floors or outer flanks!)
+		float glow_t = (1.0 - smoothstep(volcano_radius * 0.20, volcano_radius * 0.50, vdist))
+			* (1.0 - smoothstep(235.0, 330.0, h))
+			* smoothstep(0.16, 0.52, slope)
+			* inward_face;
+		volc_emit = vec3(1.0, 0.28, 0.04) * glow_t * (0.25 + 0.45 * sharp_crack);
+	}
+
 	// Crisp bright alpine snow peaks (reduced on sheer vertical cliffs, clean high-altitude drifts)
 	float snow_t = smoothstep(snow_line - snow_blend * 0.55, snow_line + snow_blend * 0.45, h + (macro_n - 0.5) * 70.0);
 	snow_t *= (1.0 - smoothstep(0.48, 0.74, slope));
 	col = mix(col, vec3(0.95, 0.97, 1.0) * (0.95 + 0.06 * detail_n), snow_t);
 
-	// Distance-filtered analytic tri-planar micro-normal perturbation (crisp relief, zero cliff stretching)
-	float bump_fade = 1.0 - smoothstep(4.0, 28.0, footprint);
+	// Distance-filtered analytic tri-planar micro-normal perturbation (extended range for volcanic cliffs!)
+	float bump_max = mix(28.0, 110.0, volc_rock);
+	float bump_fade = 1.0 - smoothstep(4.0, bump_max, footprint);
 	if (bump_fade > 0.01) {
-		float eps = 2.2;
-		float h_c = tri_fbm(v_world_pos, tri_w, 0.038);
-		float h_x = tri_fbm(v_world_pos + vec3(eps, 0.0, 0.0), tri_w, 0.038);
-		float h_y = tri_fbm(v_world_pos + vec3(0.0, eps, 0.0), tri_w, 0.038);
-		float h_z = tri_fbm(v_world_pos + vec3(0.0, 0.0, eps), tri_w, 0.038);
-		float bump_str = mix(0.24, 0.52, rock_t) * (1.0 - snow_t * 0.55) * bump_fade;
-		vec3 grad = vec3(h_c - h_x, (h_c - h_y) * rock_t * 0.5, h_c - h_z);
+		float eps = mix(2.2, 3.2, volc_rock);
+		float freq = mix(0.038, 0.026, volc_rock);
+		float h_c = tri_fbm(v_world_pos, tri_w, freq);
+		float h_x = tri_fbm(v_world_pos + vec3(eps, 0.0, 0.0), tri_w, freq);
+		float h_y = tri_fbm(v_world_pos + vec3(0.0, eps, 0.0), tri_w, freq);
+		float h_z = tri_fbm(v_world_pos + vec3(0.0, 0.0, eps), tri_w, freq);
+		float bump_str = mix(0.24, mix(0.56, 0.82, volc_rock), max(rock_t, volc_rock)) * (1.0 - snow_t * 0.55) * bump_fade;
+		vec3 grad = vec3(h_c - h_x, (h_c - h_y) * max(rock_t, volc_rock) * 0.65, h_c - h_z);
 		vec3 perturbed_w = normalize(wn + grad * bump_str);
 		NORMAL = normalize((VIEW_MATRIX * vec4(perturbed_w, 0.0)).xyz);
 	}
 
 	// Crevice darkening / micro-AO
-	float ao = mix(0.86, 1.04, mix(detail_n, rock_detail, rock_t));
+	float ao = mix(0.86, 1.04, mix(detail_n, rock_detail, max(rock_t, volc_rock)));
 	ALBEDO = col * ao;
+	EMISSION = volc_emit;
 	ROUGHNESS = mix(0.90, 0.58, snow_t);
 	SPECULAR = mix(0.18, 0.38, snow_t);
 }

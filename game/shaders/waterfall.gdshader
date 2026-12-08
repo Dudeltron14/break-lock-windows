@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded;
 
-uniform float speed = 1.65;
+uniform float speed = 2.05;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
@@ -19,18 +19,30 @@ float noise(vec2 p) {
 }
 
 void fragment() {
-	// Horizontal feather so waterfall ribbon blends softly into the rock face
+	// Horizontal feather with subtle ragged spray breakup along chute sides
+	float side_noise = noise(vec2(UV.x * 16.0, UV.y * 5.0 - TIME * speed * 1.1));
 	float edge_x = sin(clamp(UV.x, 0.0, 1.0) * 3.14159265);
-	edge_x = pow(edge_x, 1.4);
-	// Soft top lip + billowing white mist expansion near bottom splash
-	float top_fade = smoothstep(0.0, 0.08, UV.y);
-	float bot_fade = 1.0 - smoothstep(0.88, 1.0, UV.y);
-	float s1 = noise(vec2(UV.x * 10.0, UV.y * 6.0 - TIME * speed));
-	float s2 = noise(vec2(UV.x * 22.0, UV.y * 12.0 - TIME * speed * 1.8));
-	float foam = mix(0.55, 1.0, s1 * 0.6 + s2 * 0.4);
-	// Brighter aerated mist at the bottom impact zone
-	float mist_boost = smoothstep(0.70, 0.94, UV.y) * 0.35;
-	vec3 col = mix(vec3(0.76, 0.90, 0.96), vec3(0.96, 0.99, 1.0), clamp(foam + mist_boost, 0.0, 1.0));
+	edge_x = pow(clamp(edge_x + (side_noise - 0.5) * 0.14, 0.0, 1.0), 0.95);
+	// Smooth crest roll-over + gentle bottom dissolve into impact boil
+	float top_fade = smoothstep(0.0, 0.05, UV.y);
+	float bot_fade = 1.0 - smoothstep(0.92, 1.0, UV.y);
+
+	// High-frequency anisotropic vertical whitewater streak filaments (luminous plunging water, NOT muddy smoke!)
+	float s_broad = noise(vec2(UV.x * 14.0, UV.y * 4.2 - TIME * speed * 1.15));
+	float s_fil1 = noise(vec2(UV.x * 34.0, UV.y * 8.5 - TIME * speed * 1.95));
+	float s_fil2 = noise(vec2(UV.x * 58.0, UV.y * 13.0 - TIME * speed * 2.65));
+	float streaks = clamp(s_broad * 0.35 + s_fil1 * 0.42 + s_fil2 * 0.23, 0.0, 1.0);
+	float bright_ribs = smoothstep(0.38, 0.84, streaks);
+
+	// Aerated bright white crest & heavy foaming bottom splash zone
+	float crest_foam = (1.0 - smoothstep(0.02, 0.16, UV.y)) * 0.32;
+	float splash_foam = smoothstep(0.72, 0.96, UV.y) * 0.42;
+	float froth = clamp(bright_ribs * 0.72 + crest_foam + splash_foam, 0.0, 1.0);
+
+	// Luminous sunlit tropical whitewater core (opaque enough that dark cliff behind never turns it muddy grey!)
+	vec3 aqua_body = vec3(0.76, 0.93, 0.97);
+	vec3 sunlit_foam = vec3(1.06, 1.09, 1.12);
+	vec3 col = mix(aqua_body, sunlit_foam, froth);
 	ALBEDO = col;
-	ALPHA = clamp(edge_x * top_fade * bot_fade * (0.62 + 0.32 * foam), 0.0, 0.92);
+	ALPHA = clamp(edge_x * top_fade * bot_fade * (0.80 + 0.18 * froth), 0.0, 0.97);
 }
