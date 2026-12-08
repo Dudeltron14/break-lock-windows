@@ -54,6 +54,19 @@ static func _add_box_col(parent: Node3D, pos: Vector3, size: Vector3, rot_y: flo
 	sb.add_child(cs)
 	parent.add_child(sb)
 
+static func _add_trimesh_col(parent: Node3D, mesh: Mesh) -> void:
+	if mesh == null:
+		return
+	var shape := mesh.create_trimesh_shape()
+	if shape == null:
+		return
+	var sb := StaticBody3D.new()
+	sb.collision_layer = 1
+	var cs := CollisionShape3D.new()
+	cs.shape = shape
+	sb.add_child(cs)
+	parent.add_child(sb)
+
 static func _add_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, col: Color) -> void:
 	var n := (c - a).cross(b - a)
 	if n.length_squared() < 1e-10:
@@ -2816,12 +2829,8 @@ static func build_basalt_sea_arch(
 		sm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(sm)
 
-	# 5. Tight Tiered Fly-Through Colliders matching the visible inner basalt walls (~76m wide x 78m tall clear stunt corridor!)
-	_add_box_col(root, Vector3(-rx - 12.0, 24.0, 2.0), Vector3(82.0, 48.0, 68.0))
-	_add_box_col(root, Vector3(-rx - 18.0, 62.0, 0.0), Vector3(72.0, 38.0, 52.0))
-	_add_box_col(root, Vector3(rx + 12.0, 24.0, 2.0), Vector3(80.0, 48.0, 64.0))
-	_add_box_col(root, Vector3(rx + 18.0, 62.0, 0.0), Vector3(68.0, 36.0, 48.0))
-	_add_box_col(root, Vector3(0.0, arch_h + 11.0, 0.0), Vector3(span_w * 0.96, 22.0, 36.0))
+	# 5. Exact Trimesh Collision matching every visible basalt arch curve, bastion & sea stack (ZERO invisible box corners!)
+	_add_trimesh_col(root, arch_mi.mesh)
 	return root
 
 # ==============================================================================
