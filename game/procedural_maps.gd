@@ -752,8 +752,9 @@ static func _build_archipelago() -> Node3D:
 	]
 
 	# Hero Landmark coordinates defined before heightmap so summit pads are smoothly graded into volcanic peaks
-	var obs_x := -145.0
-	var obs_z := 108.0
+	# Sited on the broad SSW volcanic shoulder (outside the d_warp < 0.34 caldera collapse cliff, overlooking the glowing lava lake!)
+	var obs_x := -215.0
+	var obs_z := 215.0
 	var dish_specs := [
 		# SW Island 3-Dish VLA Tracking Array (cohesive diagonal arc aimed across the archipelago)
 		{"x": -1480.0, "z": 680.0, "rot": 0.72, "rad": 24.0, "elev": 38.0, "bunker": true},
@@ -797,7 +798,7 @@ static func _build_archipelago() -> Node3D:
 				rh = maxf(rh, ih)
 		return rh
 	var summit_pads: Array = [
-		{"x": obs_x, "z": obs_z, "h": eval_raw_h.call(obs_x, obs_z) - 4.0, "inner": 62.0, "outer": 118.0},
+		{"x": obs_x, "z": obs_z, "h": eval_raw_h.call(obs_x, obs_z) - 8.0, "inner": 84.0, "outer": 172.0},
 	]
 	for ds in dish_specs:
 		if bool(ds.bunker):
@@ -911,12 +912,13 @@ static func _build_archipelago() -> Node3D:
 		"ArchipelagoBridge"
 	)
 
-	# Hero Landmark #1: Large Pacific Twin-Dome Volcanic Observatory perched on the graded SSW caldera rim crest
+	# Hero Landmark #1: Large Pacific Twin-Dome Volcanic Observatory firmly grounded on the graded SSW summit plateau
 	var obs_y: float = _sample_target_y(heights, grid, world_w, world_h, obs_x, obs_z, 18.0)
-	MapAssets.build_archipelago_observatory(root, Vector3(obs_x, obs_y + 1.0, obs_z), 0.25)
+	MapAssets.build_archipelago_observatory(root, Vector3(obs_x, obs_y + 0.5, obs_z), 0.35)
 
 	# Hero Landmark #2: Intentionally placed Deep-Space Satellite Dish Arrays crowning outer volcanic islands
-	var arch_keepouts: Array = [Vector3(obs_x, obs_z, 102.0)]
+	# Tight keepout (86m) strictly clearing the observatory terrace & rock skirt so highland foliage frames the shoulder!
+	var arch_keepouts: Array = [Vector3(obs_x, obs_z, 86.0)]
 	for ds in dish_specs:
 		var dx_pos: float = float(ds.x)
 		var dz_pos: float = float(ds.z)

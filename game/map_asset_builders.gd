@@ -1384,7 +1384,7 @@ static func _emissive_mat(col: Color, energy: float = 3.5) -> StandardMaterial3D
 	return mat
 
 # ==============================================================================
-# #19 ARCHIPELAGO VOLCANIC TWIN-DOME OBSERVATORY COMPLEX (HERO LANDMARK)
+# #19 ARCHIPELAGO VOLCANIC TWIN-DOME OBSERVATORY COMPLEX (HERO LANDMARK — AAA)
 # ==============================================================================
 static func build_archipelago_observatory(parent: Node3D, pos: Vector3, rot_y: float = 0.0) -> Node3D:
 	var root := Node3D.new()
@@ -1393,113 +1393,314 @@ static func build_archipelago_observatory(parent: Node3D, pos: Vector3, rot_y: f
 	root.rotation.y = rot_y
 	parent.add_child(root)
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# 1. Asymmetric Overlapping Craggy Dark Volcanic Basalt Rock Skirt + Peripheral Scree Boulders (NO symmetrical mossy molehills!)
+	var st_rock := SurfaceTool.new()
+	st_rock.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for rc in [
+		# Dense overlapping downhill SW & South rock skirt anchoring terrace into volcanic shoulder
+		{"p": Vector3(-58.0, -24.0,  34.0), "rx": 18.0, "rz": 16.0, "h": 28.0, "s": 1.4, "fc": 0.14},
+		{"p": Vector3(-44.0, -24.0,  42.0), "rx": 16.0, "rz": 14.0, "h": 27.2, "s": 2.8, "fc": 0.12},
+		{"p": Vector3(-26.0, -24.0,  44.0), "rx": 15.0, "rz": 13.0, "h": 26.8, "s": 4.1, "fc": 0.10},
+		{"p": Vector3( -6.0, -24.0,  45.0), "rx": 19.0, "rz": 14.0, "h": 27.5, "s": 5.5, "fc": 0.15},
+		{"p": Vector3( 16.0, -24.0,  44.0), "rx": 16.0, "rz": 13.0, "h": 26.4, "s": 6.9, "fc": 0.12},
+		{"p": Vector3( 38.0, -24.0,  43.0), "rx": 18.0, "rz": 15.0, "h": 27.8, "s": 8.2, "fc": 0.14},
+		{"p": Vector3( 56.0, -24.0,  36.0), "rx": 17.0, "rz": 16.0, "h": 28.2, "s": 9.6, "fc": 0.16},
+		# Overlapping West & East flank rock buttresses
+		{"p": Vector3(-60.0, -24.0,  14.0), "rx": 15.0, "rz": 18.0, "h": 27.4, "s": 11.1, "fc": 0.12},
+		{"p": Vector3(-61.0, -24.0,  -8.0), "rx": 16.0, "rz": 17.0, "h": 27.8, "s": 12.5, "fc": 0.14},
+		{"p": Vector3(-56.0, -24.0, -32.0), "rx": 18.0, "rz": 16.0, "h": 28.5, "s": 13.9, "fc": 0.15},
+		{"p": Vector3( 59.0, -24.0,  14.0), "rx": 16.0, "rz": 17.0, "h": 27.0, "s": 15.3, "fc": 0.12},
+		{"p": Vector3( 60.0, -24.0, -10.0), "rx": 15.0, "rz": 18.0, "h": 27.6, "s": 16.7, "fc": 0.10},
+		{"p": Vector3( 54.0, -24.0, -34.0), "rx": 18.0, "rz": 16.0, "h": 28.0, "s": 18.1, "fc": 0.14},
+		# Rear uphill basalt shoulder outcrops
+		{"p": Vector3(-24.0, -24.0, -45.0), "rx": 22.0, "rz": 15.0, "h": 27.4, "s": 19.5, "fc": 0.12},
+		{"p": Vector3( 14.0, -24.0, -46.0), "rx": 20.0, "rz": 16.0, "h": 27.8, "s": 21.0, "fc": 0.14},
+		# Peripheral scattered dark volcanic scree boulders on the graded slope apron (breaking up sterile green ring!)
+		{"p": Vector3(-76.0, -16.0,  52.0), "rx": 11.0, "rz": 9.0,  "h": 17.5, "s": 22.4, "fc": 0.08},
+		{"p": Vector3( 22.0, -16.0,  66.0), "rx": 12.0, "rz": 9.5,  "h": 16.8, "s": 24.1, "fc": 0.09},
+		{"p": Vector3( 74.0, -16.0,  46.0), "rx": 10.5, "rz": 11.5, "h": 17.2, "s": 25.8, "fc": 0.08},
+		{"p": Vector3(-78.0, -16.0, -18.0), "rx": 11.5, "rz": 10.0, "h": 18.0, "s": 27.3, "fc": 0.10},
+	]:
+		_add_sculpted_basalt(st_rock, rc.p, float(rc.rx), float(rc.rz), float(rc.h), float(rc.s), 12, 8, float(rc.fc))
+	st_rock.generate_normals()
+	var rock_mi := MeshInstance3D.new()
+	rock_mi.name = "ObservatoryBedrockCollar"
+	rock_mi.mesh = st_rock.commit()
+	# Low moss (0.12) & wet_level = -10.0 so they read as authentic dark volcanic basalt, NOT grassy green molehills!
+	rock_mi.material_override = _make_volcanic_rock_mat(0.12, -10.0, -9999.0)
+	root.add_child(rock_mi)
+
+	# 4 Clean Material Passes:
+	# - st_smooth: silky-smooth 36-segment satin-white titanium astronomical domes, drums & optical telescope tube
+	# - st_arch: weathered brutalist architectural concrete terrace, retaining buttresses, operations hall & helipad
+	# - st_steel: weathered industrial steel (X-braced telemetry tower, dome catwalks, shutter tracks, HVAC, solar frames, safety rails)
+	# - st_glass: glossy dark reflective architectural glass (panoramic observation gallery windows & solar PV cells)
+	var st_smooth := SurfaceTool.new()
+	st_smooth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_arch := SurfaceTool.new()
+	st_arch.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_steel := SurfaceTool.new()
+	st_steel.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_glass := SurfaceTool.new()
+	st_glass.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var conc := Color(0.62, 0.63, 0.60)
-	var conc_dk := Color(0.38, 0.39, 0.38)
-	var basalt := Color(0.26, 0.25, 0.26)
-	var dome_w := Color(0.94, 0.96, 0.98)
-	var dome_rib := Color(0.72, 0.76, 0.81)
-	var slit_blk := Color(0.06, 0.08, 0.11)
-	var tube_met := Color(0.36, 0.40, 0.46)
-	var glass := Color(0.14, 0.38, 0.52)
-	var steel_red := Color(0.82, 0.22, 0.16)
-	var pad_dk := Color(0.22, 0.24, 0.27)
-	var pad_yel := Color(0.96, 0.80, 0.18)
+	var conc_lt := Color(0.74, 0.75, 0.72)
+	var conc_dk := Color(0.36, 0.37, 0.36)
+	var dome_w := Color(0.93, 0.95, 0.97)
+	var dome_rib := Color(0.68, 0.72, 0.77)
+	var slit_blk := Color(0.05, 0.06, 0.08)
+	var tube_met := Color(0.32, 0.36, 0.42)
+	var steel_dk := Color(0.20, 0.22, 0.25)
+	var steel_red := Color(0.74, 0.20, 0.14)
+	var glass_dk := Color(0.08, 0.22, 0.34)
+	var solar_blu := Color(0.07, 0.14, 0.28)
+	var pad_dk := Color(0.20, 0.22, 0.24)
+	var pad_yel := Color(0.88, 0.72, 0.16)
 
-	# Massive 44m-deep volcanic retaining plinth so ZERO corners ever float on caldera slopes
-	_add_frustum(st, _xf(Vector3(0.0, -44.0, 0.0)), Vector2(138.0, 106.0), Vector2(114.0, 84.0), 47.0, basalt, conc_dk)
-	# Upper concrete science terrace deck
-	_add_box(st, _xf(Vector3(0.0, 5.5, 0.0)), Vector3(106.0, 5.0, 76.0), conc, conc_dk)
+	# 2. Darkened Stepped Brutalist Concrete Retaining Plinth & Angled Foundation Buttresses (grounded solidly into basalt skirt!)
+	var plinth_dk := Color(0.24, 0.25, 0.26)
+	_add_frustum(st_arch, _xf(Vector3(0.0, -24.0, 0.0)), Vector2(124.0, 96.0), Vector2(110.0, 82.0), 27.5, plinth_dk, conc_dk)
+	# Sloped dark-concrete structural buttress piers bracing the retaining wall on all 4 sides
+	for bx in [-42.0, -14.0, 14.0, 42.0]:
+		_add_frustum(st_arch, _xf(Vector3(float(bx), -16.0,  42.0)), Vector2(5.2, 6.0), Vector2(3.6, 2.2), 20.0, plinth_dk, conc_dk)
+		_add_frustum(st_arch, _xf(Vector3(float(bx), -16.0, -42.0)), Vector2(5.2, 6.0), Vector2(3.6, 2.2), 20.0, plinth_dk, conc_dk)
+	for bz in [-24.0, 0.0, 24.0]:
+		_add_frustum(st_arch, _xf(Vector3(-56.0, -16.0, float(bz))), Vector2(6.0, 5.2), Vector2(2.2, 3.6), 20.0, plinth_dk, conc_dk)
+		_add_frustum(st_arch, _xf(Vector3( 56.0, -16.0, float(bz))), Vector2(6.0, 5.2), Vector2(2.2, 3.6), 20.0, plinth_dk, conc_dk)
+	# Upper science compound terrace deck + perimeter concrete parapet curb + steel safety railing!
+	_add_box(st_arch, _xf(Vector3(0.0, 5.2, 0.0)), Vector3(106.0, 3.6, 76.0), conc, conc_lt)
+	var rail_pts := [
+		Vector3(-52.2, 7.2,  37.2), Vector3( 52.2, 7.2,  37.2),
+		Vector3( 52.2, 7.2, -37.2), Vector3(-52.2, 7.2, -37.2),
+		Vector3(-52.2, 7.2,  37.2),
+	]
+	for ri in range(4):
+		var rp0: Vector3 = rail_pts[ri]; var rp1: Vector3 = rail_pts[ri + 1]
+		_add_beam(st_arch, rp0, rp1, 0.55, conc_dk)
+		_add_beam(st_steel, rp0 + Vector3(0.0, 1.15, 0.0), rp1 + Vector3(0.0, 1.15, 0.0), 0.14, steel_dk)
+		var segs_r := 8
+		for si in range(segs_r):
+			var sp_r := rp0.lerp(rp1, float(si) / float(segs_r))
+			_add_beam(st_steel, sp_r, sp_r + Vector3(0.0, 1.2, 0.0), 0.12, steel_dk)
 
-	# Main Operations Hall & Elevated Glass Gallery
-	_add_box(st, _xf(Vector3(4.0, 14.0, -6.0)), Vector3(64.0, 12.0, 38.0), conc, conc_dk)
-	_add_box(st, _xf(Vector3(4.0, 15.0, 13.2)), Vector3(44.0, 4.4, 0.8), glass)
-	_add_box(st, _xf(Vector3(4.0, 15.0, -25.2)), Vector3(44.0, 4.4, 0.8), glass)
+	# 3. Central Operations Hall & Panoramic Observation Gallery (Recessed Windows, Mullions, Cornice, HVAC & Solar Array!)
+	_add_box(st_arch, _xf(Vector3(4.0, 13.0, -6.0)), Vector3(64.0, 12.0, 36.0), conc, conc_dk)
+	# Overhanging architectural concrete sun-shade cornice & roof parapet
+	_add_box(st_arch, _xf(Vector3(4.0, 19.3, -6.0)), Vector3(66.5, 1.1, 38.5), conc_lt, conc_dk)
+	# Recessed panoramic dark-glass observation gallery windows on South (+Z) and North (-Z) facades with concrete mullions!
+	for fz_s in [-1.0, 1.0]:
+		var fz := -6.0 + float(fz_s) * 18.1
+		_add_box(st_glass, _xf(Vector3(4.0, 14.5, fz)), Vector3(44.0, 4.4, 0.45), glass_dk)
+		_add_box(st_arch, _xf(Vector3(4.0, 16.9, fz + float(fz_s) * 0.45)), Vector3(45.6, 0.65, 1.3), conc_lt)
+		for mx_o in range(-20, 22, 6):
+			_add_box(st_arch, _xf(Vector3(4.0 + float(mx_o), 14.5, fz + float(fz_s) * 0.15)), Vector3(0.55, 4.6, 0.65), conc_dk)
+	# Cantilevered front entrance canopy & access stairs on South facade (+Z)
+	_add_box(st_arch, _xf(Vector3(-4.0, 10.6, 14.2)), Vector3(10.0, 0.55, 4.8), conc_lt)
+	_add_beam(st_steel, Vector3(-8.4, 7.0, 16.0), Vector3(-8.4, 10.5, 16.0), 0.22, steel_dk)
+	_add_beam(st_steel, Vector3( 0.4, 7.0, 16.0), Vector3( 0.4, 10.5, 16.0), 0.22, steel_dk)
+	_add_box(st_glass, _xf(Vector3(-4.0, 8.8, 12.1)), Vector3(6.8, 3.4, 0.35), glass_dk)
+	# Rooftop HVAC chiller units & utility ductwork on Operations Hall roof
+	for hx_o in [-6.0, 3.0, 12.0]:
+		_add_box(st_steel, _xf(Vector3(float(hx_o), 20.9, -10.0)), Vector3(5.6, 2.2, 4.2), steel_dk, conc_lt)
+	# Tilted Photovoltaic Solar Array bank on SW science terrace (-40.. -14, +26)
+	for sx_p in [-38.0, -28.0, -18.0]:
+		_add_beam(st_steel, Vector3(float(sx_p), 7.0, 26.0), Vector3(float(sx_p), 9.4, 26.0), 0.28, steel_dk)
+		_add_box(st_steel, _xf(Vector3(float(sx_p), 9.8, 26.0), Vector3(24.0, 0.0, 0.0)), Vector3(8.2, 0.32, 6.2), steel_dk)
+		_add_box(st_glass, _xf(Vector3(float(sx_p), 10.0, 26.0), Vector3(24.0, 0.0, 0.0)), Vector3(7.6, 0.16, 5.6), solar_blu)
 
-	# PRIMARY GIANT OBSERVATORY DOME (34m diameter, west side)
+	# 4. PRIMARY GIANT OBSERVATORY DOME (36m diameter, west side — SILKY-SMOOTH 36-SEG TITANIUM HEMISPHERE!)
 	var dx1 := -24.0
 	var dz1 := -4.0
-	_add_cyl(st, _xf(Vector3(dx1, 20.0, dz1)), 22.5, 21.5, 22.0, 24, conc, true)
-	# Concrete buttress ribs around primary drum
-	for bi in range(8):
-		var ba := float(bi) * TAU / 8.0
-		_add_box(st, _xf(Vector3(dx1 + cos(ba) * 21.8, 19.0, dz1 + sin(ba) * 21.8), Vector3(0.0, -rad_to_deg(ba), 0.0)), Vector3(2.8, 20.0, 2.2), conc_dk)
-	# Gleaming white segmented hemisphere dome + true curved meridian ribs
-	_add_dome(st, _xf(Vector3(dx1, 30.8, dz1)), 21.2, 22.5, 10, 24, dome_w)
+	_add_cyl(st_smooth, _xf(Vector3(dx1, 19.5, dz1)), 22.8, 21.6, 23.0, 36, conc, true, true)
+	# 12 Brutalist concrete structural pilasters around primary drum
+	for bi in range(12):
+		var ba := float(bi) * TAU / 12.0
+		_add_box(st_arch, _xf(Vector3(dx1 + cos(ba) * 22.1, 18.8, dz1 + sin(ba) * 22.1), Vector3(0.0, -rad_to_deg(ba), 0.0)), Vector3(2.4, 21.0, 1.8), conc_dk)
+	# Exterior steel maintenance catwalk ring & perimeter handrail wrapping around the dome base (y = 30.8)!
+	_add_cyl(st_steel, _xf(Vector3(dx1, 30.6, dz1)), 24.4, 24.4, 0.75, 36, steel_dk, true, true)
+	for ci in range(24):
+		var a0 := float(ci) * TAU / 24.0
+		var a1 := float(ci + 1) * TAU / 24.0
+		var p0 := Vector3(dx1 + cos(a0) * 24.1, 31.0, dz1 + sin(a0) * 24.1)
+		var p1 := Vector3(dx1 + cos(a1) * 24.1, 31.0, dz1 + sin(a1) * 24.1)
+		_add_beam(st_steel, p0, p0 + Vector3(0.0, 1.5, 0.0), 0.12, steel_dk)
+		_add_beam(st_steel, p0 + Vector3(0.0, 1.5, 0.0), p1 + Vector3(0.0, 1.5, 0.0), 0.12, dome_rib)
+	# Silky-smooth 36-segment satin-white titanium hemisphere dome + curved meridian rib seams
+	_add_dome(st_smooth, _xf(Vector3(dx1, 31.0, dz1)), 21.4, 22.8, 14, 36, dome_w)
 	for az_deg in [-55.0, 55.0, 125.0, -125.0]:
 		var az := deg_to_rad(az_deg)
-		var ca := cos(az)
-		var sa := sin(az)
-		for seg_i in range(5):
-			var th0 := deg_to_rad(8.0 + float(seg_i) * 14.5)
-			var th1 := deg_to_rad(8.0 + float(seg_i + 1) * 14.5)
-			var p0 := Vector3(dx1 + ca * 21.35 * cos(th0), 30.8 + 22.65 * sin(th0), dz1 + sa * 21.35 * cos(th0))
-			var p1 := Vector3(dx1 + ca * 21.35 * cos(th1), 30.8 + 22.65 * sin(th1), dz1 + sa * 21.35 * cos(th1))
-			_add_beam(st, p0, p1, 0.55, dome_rib)
-	# Twin shutter rails + recessed dark aperture + visible optical telescope barrel with lens cavity
-	_add_box(st, _xf(Vector3(dx1, 43.2, dz1 + 15.2), Vector3(-36.0, 0.0, 0.0)), Vector3(9.2, 23.0, 4.4), dome_rib)
-	_add_box(st, _xf(Vector3(dx1, 43.5, dz1 + 16.6), Vector3(-36.0, 0.0, 0.0)), Vector3(5.6, 21.0, 2.6), slit_blk)
-	_add_cyl(st, _xf(Vector3(dx1, 45.0, dz1 + 18.8), Vector3(54.0, 0.0, 0.0)), 2.1, 2.4, 11.0, 12, tube_met, true, true)
-	_add_cyl(st, _xf(Vector3(dx1, 48.3, dz1 + 23.3), Vector3(54.0, 0.0, 0.0)), 2.35, 2.35, 1.1, 12, conc_dk, true, true)
-	_add_cyl(st, _xf(Vector3(dx1, 48.65, dz1 + 23.75), Vector3(54.0, 0.0, 0.0)), 1.75, 1.75, 0.35, 12, slit_blk, true, true)
+		var ca := cos(az); var sa := sin(az)
+		for seg_i in range(6):
+			var th0 := deg_to_rad(6.0 + float(seg_i) * 13.0)
+			var th1 := deg_to_rad(6.0 + float(seg_i + 1) * 13.0)
+			var p0 := Vector3(dx1 + ca * 21.52 * cos(th0), 31.0 + 22.92 * sin(th0), dz1 + sa * 21.52 * cos(th0))
+			var p1 := Vector3(dx1 + ca * 21.52 * cos(th1), 31.0 + 22.92 * sin(th1), dz1 + sa * 21.52 * cos(th1))
+			_add_beam(st_steel, p0, p1, 0.42, dome_rib)
+	# Curved Segmented Arch Shutter Rails + Curved Recessed Black Aperture hugging hemisphere curvature (ZERO flat protruding slabs!)
+	var add_curved_shutter := func(cx_d: float, cy_d: float, cz_d: float, rx_d: float, ry_d: float, slit_hw: float, rail_w: float) -> void:
+		var arch_segs := 9
+		for ai in range(arch_segs):
+			var th0 := deg_to_rad(lerpf(6.0, 82.0, float(ai) / float(arch_segs)))
+			var th1 := deg_to_rad(lerpf(6.0, 82.0, float(ai + 1) / float(arch_segs)))
+			var y0 := cy_d + sin(th0) * (ry_d + 0.48)
+			var z0 := cz_d + cos(th0) * (rx_d + 0.48)
+			var y1 := cy_d + sin(th1) * (ry_d + 0.48)
+			var z1 := cz_d + cos(th1) * (rx_d + 0.48)
+			# Outward-wound curved dark aperture recess strip hugging the dome surface cleanly outside chord sag!
+			var yb0 := cy_d + sin(th0) * (ry_d + 0.34); var zb0 := cz_d + cos(th0) * (rx_d + 0.34)
+			var yb1 := cy_d + sin(th1) * (ry_d + 0.34); var zb1 := cz_d + cos(th1) * (rx_d + 0.34)
+			_add_quad(st_arch, Vector3(cx_d - slit_hw, yb0, zb0), Vector3(cx_d - slit_hw, yb1, zb1), Vector3(cx_d + slit_hw, yb1, zb1), Vector3(cx_d + slit_hw, yb0, zb0), slit_blk)
+			# Twin parted curved shutter guide rails flanking the black slit
+			for side_s in [-1.0, 1.0]:
+				var sx_r := cx_d + float(side_s) * (slit_hw + rail_w * 0.5)
+				_add_beam(st_steel, Vector3(sx_r, y0, z0), Vector3(sx_r, y1, z1), rail_w * 0.65, dome_rib)
+		# Curved top shutter header cap
+		var th_top := deg_to_rad(82.0)
+		var yt := cy_d + sin(th_top) * (ry_d + 0.50)
+		var zt := cz_d + cos(th_top) * (rx_d + 0.50)
+		_add_beam(st_steel, Vector3(cx_d - slit_hw - rail_w, yt, zt), Vector3(cx_d + slit_hw + rail_w, yt, zt), rail_w * 0.65, dome_rib)
 
-	# SECONDARY AUXILIARY DOME (20m diameter, east side)
+	add_curved_shutter.call(dx1, 31.0, dz1, 21.4, 22.8, 2.8, 1.65)
+	_add_cyl(st_smooth, _xf(Vector3(dx1, 45.2, dz1 + 18.8), Vector3(54.0, 0.0, 0.0)), 2.1, 2.35, 11.4, 20, tube_met, true, true)
+	_add_cyl(st_smooth, _xf(Vector3(dx1, 48.5, dz1 + 23.4), Vector3(54.0, 0.0, 0.0)), 2.45, 2.45, 1.2, 20, steel_dk, true, true)
+	_add_cyl(st_smooth, _xf(Vector3(dx1, 48.9, dz1 + 23.9), Vector3(54.0, 0.0, 0.0)), 1.80, 1.80, 0.35, 20, slit_blk, true, true)
+
+	# 5. SECONDARY AUXILIARY DOME (22m diameter, east side — Matching Concrete Pilasters, Catwalk Handrail & Curved Arch Shutter!)
 	var dx2 := 30.0
 	var dz2 := -10.0
-	_add_cyl(st, _xf(Vector3(dx2, 18.0, dz2)), 13.5, 13.0, 16.0, 18, conc, true)
-	_add_dome(st, _xf(Vector3(dx2, 25.8, dz2)), 12.8, 13.5, 8, 18, dome_w)
-	_add_box(st, _xf(Vector3(dx2, 33.4, dz2 + 9.2), Vector3(-34.0, 0.0, 0.0)), Vector3(5.2, 13.5, 2.8), dome_rib)
-	_add_box(st, _xf(Vector3(dx2, 33.6, dz2 + 10.1), Vector3(-34.0, 0.0, 0.0)), Vector3(3.0, 12.2, 1.8), slit_blk)
+	_add_cyl(st_smooth, _xf(Vector3(dx2, 18.0, dz2)), 13.8, 13.2, 16.5, 28, conc, true, true)
+	for bi2 in range(8):
+		var ba2 := float(bi2) * TAU / 8.0
+		_add_box(st_arch, _xf(Vector3(dx2 + cos(ba2) * 13.4, 17.6, dz2 + sin(ba2) * 13.4), Vector3(0.0, -rad_to_deg(ba2), 0.0)), Vector3(1.8, 15.6, 1.4), conc_dk)
+	_add_cyl(st_steel, _xf(Vector3(dx2, 26.0, dz2)), 15.0, 15.0, 0.65, 28, steel_dk, true, true)
+	for ci2 in range(18):
+		var a0 := float(ci2) * TAU / 18.0
+		var a1 := float(ci2 + 1) * TAU / 18.0
+		var p0 := Vector3(dx2 + cos(a0) * 14.8, 26.3, dz2 + sin(a0) * 14.8)
+		var p1 := Vector3(dx2 + cos(a1) * 14.8, 26.3, dz2 + sin(a1) * 14.8)
+		_add_beam(st_steel, p0, p0 + Vector3(0.0, 1.35, 0.0), 0.11, steel_dk)
+		_add_beam(st_steel, p0 + Vector3(0.0, 1.35, 0.0), p1 + Vector3(0.0, 1.35, 0.0), 0.11, dome_rib)
+	_add_dome(st_smooth, _xf(Vector3(dx2, 26.2, dz2)), 13.0, 13.8, 12, 28, dome_w)
+	add_curved_shutter.call(dx2, 26.2, dz2, 13.0, 13.8, 1.65, 1.05)
 
-	# South-East Cantilevered Helipad with Yellow 'H' Marking (wide-open 360° rotor clearance)
+	# 6. AAA Summit Helipad (SE Terrace) with Connected Outer/Mid Perimeter Safety Netting Frame, Windsock & Touchdown Lights!
 	var hx := 26.0
-	var hz := 24.0
-	_add_cyl(st, _xf(Vector3(hx, 8.2, hz)), 13.5, 13.5, 1.2, 18, pad_dk, true, true)
-	_add_cyl(st, _xf(Vector3(hx, 8.85, hz)), 11.5, 11.5, 0.25, 18, pad_yel, true, true)
-	_add_cyl(st, _xf(Vector3(hx, 8.95, hz)), 10.2, 10.2, 0.25, 18, pad_dk, true, true)
-	_add_box(st, _xf(Vector3(hx - 3.0, 9.15, hz)), Vector3(1.5, 0.22, 8.6), pad_yel)
-	_add_box(st, _xf(Vector3(hx + 3.0, 9.15, hz)), Vector3(1.5, 0.22, 8.6), pad_yel)
-	_add_box(st, _xf(Vector3(hx, 9.15, hz)), Vector3(6.8, 0.22, 1.5), pad_yel)
+	var hz := 22.0
+	_add_cyl(st_arch, _xf(Vector3(hx, 7.6, hz)), 13.8, 13.8, 1.2, 24, pad_dk, true, true)
+	_add_cyl(st_arch, _xf(Vector3(hx, 8.25, hz)), 11.6, 11.6, 0.22, 24, pad_yel, true, true)
+	_add_cyl(st_arch, _xf(Vector3(hx, 8.35, hz)), 10.3, 10.3, 0.22, 24, pad_dk, true, true)
+	_add_box(st_arch, _xf(Vector3(hx - 3.0, 8.52, hz)), Vector3(1.5, 0.20, 8.6), pad_yel)
+	_add_box(st_arch, _xf(Vector3(hx + 3.0, 8.52, hz)), Vector3(1.5, 0.20, 8.6), pad_yel)
+	_add_box(st_arch, _xf(Vector3(hx, 8.52, hz)), Vector3(6.8, 0.20, 1.5), pad_yel)
+	# Connected perimeter aviation safety netting frame (radial outriggers + outer & mid perimeter rings!)
+	var heli_lights: Array = []
+	for hi in range(12):
+		var ha0 := float(hi) * TAU / 12.0
+		var ha1 := float(hi + 1) * TAU / 12.0
+		var hp0 := Vector3(hx + cos(ha0) * 13.6, 8.05, hz + sin(ha0) * 13.6)
+		var hp1 := Vector3(hx + cos(ha0) * 15.4, 8.55, hz + sin(ha0) * 15.4)
+		var hp1_n := Vector3(hx + cos(ha1) * 15.4, 8.55, hz + sin(ha1) * 15.4)
+		var hpm := hp0.lerp(hp1, 0.5)
+		var hpm_n := Vector3(hx + cos(ha1) * 14.5, 8.30, hz + sin(ha1) * 14.5)
+		_add_beam(st_steel, hp0, hp1, 0.14, steel_dk)
+		_add_beam(st_steel, hp1, hp1_n, 0.14, steel_dk)
+		_add_beam(st_steel, hpm, hpm_n, 0.09, dome_rib)
+		if hi % 2 == 0:
+			heli_lights.append(Vector3(hx + cos(ha0) * 13.3, 8.45, hz + sin(ha0) * 13.3))
+	# Striped aviation windsock mast at corner of helipad
+	_add_cyl(st_steel, _xf(Vector3(hx + 16.5, 11.5, hz - 9.0)), 0.18, 0.12, 9.0, 8, dome_w, true, true)
+	_add_cyl(st_steel, _xf(Vector3(hx + 18.2, 15.6, hz - 9.0), Vector3(0.0, 0.0, 82.0)), 0.55, 0.24, 3.2, 8, steel_red, true, true)
 
-	# Tall Braced Red/White Telemetry Mast on Rear NE Corner (well clear of SE helipad)
+	# 7. Tall 4-Sided X-Braced Red/White Lattice Telemetry & Weather Mast (Rear NE Corner, well clear of helipad!)
 	var mx := 44.0
 	var mz := -26.0
-	var my0 := 8.0
-	var mh := 52.0
+	var my0 := 7.0
+	var mh := 54.0
 	var corners := [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]
 	for c in corners:
-		_add_beam(st, Vector3(mx + c.x * 3.6, my0, mz + c.y * 3.6), Vector3(mx + c.x * 0.9, my0 + mh, mz + c.y * 0.9), 0.62, steel_red)
-	for lvl in [14.0, 28.0, 40.0, 50.0]:
-		var w := lerpf(3.6, 0.9, lvl / mh)
+		_add_beam(st_steel, Vector3(mx + c.x * 3.8, my0, mz + c.y * 3.8), Vector3(mx + c.x * 0.9, my0 + mh, mz + c.y * 0.9), 0.55, steel_red)
+	var lvls := [0.0, 13.5, 27.0, 40.5, 52.0]
+	for li in range(lvls.size() - 1):
+		var y0: float = float(lvls[li]); var y1: float = float(lvls[li + 1])
+		var w0 := lerpf(3.8, 0.9, y0 / mh); var w1 := lerpf(3.8, 0.9, y1 / mh)
 		for ci in range(4):
 			var c0: Vector2 = corners[ci]; var c1: Vector2 = corners[(ci + 1) % 4]
-			_add_beam(st, Vector3(mx + c0.x * w, my0 + lvl, mz + c0.y * w), Vector3(mx + c1.x * w, my0 + lvl, mz + c1.y * w), 0.38, dome_w)
-	_add_cyl(st, _xf(Vector3(mx, my0 + 40.0, mz + 3.0), Vector3(90.0, 0.0, 0.0)), 3.2, 3.2, 1.5, 10, dome_w, true, true)
-	_add_cyl(st, _xf(Vector3(mx, my0 + mh + 2.2, mz)), 1.0, 1.0, 2.2, 8, Color(0.98, 0.16, 0.12), true)
+			var p00 := Vector3(mx + c0.x * w0, my0 + y0, mz + c0.y * w0)
+			var p10 := Vector3(mx + c1.x * w0, my0 + y0, mz + c1.y * w0)
+			var p01 := Vector3(mx + c0.x * w1, my0 + y1, mz + c0.y * w1)
+			var p11 := Vector3(mx + c1.x * w1, my0 + y1, mz + c1.y * w1)
+			_add_beam(st_steel, p01, p11, 0.30, dome_w)
+			# Full diagonal X-bracing on every tier face!
+			_add_beam(st_steel, p00, p11, 0.16, dome_w if (li % 2 == 0) else steel_red)
+			_add_beam(st_steel, p10, p01, 0.16, dome_w if (li % 2 == 0) else steel_red)
+	_add_cyl(st_smooth, _xf(Vector3(mx, my0 + 40.5, mz + 3.0), Vector3(90.0, 0.0, 0.0)), 3.2, 3.2, 1.5, 16, dome_w, true, true)
+	_add_cyl(st_steel, _xf(Vector3(mx, my0 + mh + 2.0, mz)), 0.85, 0.45, 2.8, 8, steel_red, true, true)
 
-	_commit_mesh(root, st, _vcol_mat(0.50, 0.24), "ArchipelagoObservatoryMesh")
-	# Warm glowing aviation beacons on primary dome & mast apex
-	var beacon_mat := _emissive_mat(Color(1.0, 0.22, 0.14), 4.5)
-	for bpos in [Vector3(dx1, 53.6, dz1), Vector3(dx2, 39.6, dz2), Vector3(mx, my0 + mh + 3.6, mz)]:
+	# Commit the 4 cleanly separated AAA material passes!
+	st_smooth.index()
+	st_smooth.generate_normals()
+	var smooth_mi := MeshInstance3D.new()
+	smooth_mi.name = "ObservatoryDomesSmooth"
+	smooth_mi.mesh = st_smooth.commit()
+	smooth_mi.material_override = _vcol_mat(0.28, 0.34)
+	root.add_child(smooth_mi)
+
+	st_arch.generate_normals()
+	var arch_mi := MeshInstance3D.new()
+	arch_mi.name = "ObservatoryConcreteArch"
+	arch_mi.mesh = st_arch.commit()
+	arch_mi.material_override = _make_coastal_masonry_mat()
+	root.add_child(arch_mi)
+
+	st_steel.generate_normals()
+	var steel_mi := MeshInstance3D.new()
+	steel_mi.name = "ObservatorySteelIndustrial"
+	steel_mi.mesh = st_steel.commit()
+	steel_mi.material_override = _make_weathered_steel_mat(0.16, -10.0, 1.45)
+	root.add_child(steel_mi)
+
+	st_glass.generate_normals()
+	var glass_mi := MeshInstance3D.new()
+	glass_mi.name = "ObservatoryArchGlass"
+	glass_mi.mesh = st_glass.commit()
+	glass_mi.material_override = _vcol_mat(0.06, 0.36)
+	root.add_child(glass_mi)
+
+	# Glowing red aviation beacons on both dome crowns & mast apex + green helipad perimeter touchdown lights!
+	var beacon_mat := _emissive_mat(Color(1.0, 0.22, 0.14), 5.0)
+	var bcn_sp := SphereMesh.new()
+	bcn_sp.radius = 0.95
+	bcn_sp.height = 1.9
+	for bpos in [Vector3(dx1, 54.0, dz1), Vector3(dx2, 40.2, dz2), Vector3(mx, my0 + mh + 3.8, mz)]:
 		var bm := MeshInstance3D.new()
-		var sp := SphereMesh.new()
-		sp.radius = 1.15
-		sp.height = 2.3
-		bm.mesh = sp
+		bm.mesh = bcn_sp
 		bm.material_override = beacon_mat
 		bm.position = bpos
 		bm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(bm)
 
-	# Tight per-element flight-sim colliders (zero invisible wall over helipad, full mast & plinth coverage)
-	_add_box_col(root, Vector3(0.0, -18.0, 0.0), Vector3(112.0, 52.0, 82.0))
-	_add_box_col(root, Vector3(4.0, 14.0, -6.0), Vector3(64.0, 12.0, 38.0))
-	_add_box_col(root, Vector3(dx1, 20.0, dz1), Vector3(42.0, 22.0, 42.0))
-	_add_box_col(root, Vector3(dx1, 41.0, dz1), Vector3(32.0, 22.0, 32.0))
-	_add_box_col(root, Vector3(dx2, 24.0, dz2), Vector3(26.0, 30.0, 26.0))
-	_add_box_col(root, Vector3(mx, my0 + mh * 0.5, mz), Vector3(7.5, mh + 4.0, 7.5))
+	var hlight_mat := _emissive_mat(Color(0.22, 1.0, 0.45), 4.2)
+	var hlight_sp := SphereMesh.new()
+	hlight_sp.radius = 0.35
+	hlight_sp.height = 0.70
+	for hpos in heli_lights:
+		var hm := MeshInstance3D.new()
+		hm.mesh = hlight_sp
+		hm.material_override = hlight_mat
+		hm.position = hpos
+		hm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(hm)
+
+	# Tight per-element flight-sim colliders (terrace, helipad deck, ops hall, twin domes, protruding telescope barrel & full 57m telemetry mast!)
+	_add_box_col(root, Vector3(0.0, -9.0, 0.0), Vector3(114.0, 32.0, 84.0))
+	_add_box_col(root, Vector3(hx, 7.6, hz), Vector3(28.0, 1.6, 28.0))               # Helipad deck top at y = 8.4
+	_add_box_col(root, Vector3(4.0, 13.5, -6.0), Vector3(66.0, 13.0, 38.0))
+	_add_box_col(root, Vector3(dx1, 20.0, dz1), Vector3(46.0, 23.0, 46.0))
+	_add_box_col(root, Vector3(dx1, 42.0, dz1), Vector3(34.0, 23.0, 34.0))
+	_add_box_col(root, Vector3(dx1, 46.5, dz1 + 20.5), Vector3(6.0, 9.0, 11.5))    # Protruding optical telescope barrel!
+	_add_box_col(root, Vector3(dx2, 24.5, dz2), Vector3(28.0, 31.0, 28.0))
+	_add_box_col(root, Vector3(mx, my0 + mh * 0.5 + 1.5, mz), Vector3(7.6, mh + 5.0, 7.6))
 	return root
 
 # ==============================================================================
