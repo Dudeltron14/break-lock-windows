@@ -10676,8 +10676,9 @@ func _physics_process(delta: float) -> void:
                     if mouse_aim and visuals.has(local_id):
                         var lv_in: Dictionary = visuals[local_id]
                         var plane_node: Node3D = lv_in.node
-                        # War Thunder Bank-to-Turn Instructor in 3rd-person; yaw-only in 1st-person cockpit
-                        var mouse_yaw_only: bool = first_person
+                        # Mouse auto-roll (Bank-to-Turn) is opt-in via KBM Controls (disabled by default; manual A/D roll + mouse pitch/yaw)
+                        var mouse_roll_on: bool = bool(kbm_panel.mouse_roll_enabled) if kbm_panel else false
+                        var mouse_yaw_only: bool = first_person or not mouse_roll_on
                         var in_ang_vel: Vector3 = lv_in.get("ang_vel", Vector3.ZERO)
                         var in_alpha_rad: float = deg_to_rad(float(lv_in.get("aoa_deg", 0.0)))
                         var in_ptype: int = clampi(int(lv_in.get("type", 0)), 0, FLIGHT.size() - 1)

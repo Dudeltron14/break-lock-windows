@@ -93,6 +93,7 @@ var bindings: Dictionary = {}
 var mouse_aim_sensitivity: float = 1.0
 var mouse_look_sensitivity: float = 1.0
 var mouse_invert_y: bool = false
+var mouse_roll_enabled: bool = false
 var waiting_for: String = ""
 var _action_buttons: Dictionary = {}
 var _hint_label: Label
@@ -101,6 +102,7 @@ var _aim_sens_val: Label
 var _look_sens_slider: HSlider
 var _look_sens_val: Label
 var _invert_y_check: CheckButton
+var _mouse_roll_check: CheckButton
 
 func _ready() -> void:
 	bindings = _default_bindings()
@@ -171,6 +173,7 @@ func reset_defaults(save: bool = true) -> void:
 	mouse_aim_sensitivity = 1.0
 	mouse_look_sensitivity = 1.0
 	mouse_invert_y = false
+	mouse_roll_enabled = false
 	if save:
 		_save_bindings()
 	_refresh_labels()
@@ -333,6 +336,29 @@ func _build_ui() -> void:
 	)
 	inv_row.add_child(_invert_y_check)
 
+	var roll_row := HBoxContainer.new()
+	roll_row.name = "Row_MouseRollEnabled"
+	roll_row.custom_minimum_size.y = 30
+	roll_row.add_theme_constant_override("separation", 12)
+	list.add_child(roll_row)
+	var roll_lbl := Label.new()
+	roll_lbl.text = "MOUSE AUTO-ROLL (BANK-TO-TURN)"
+	roll_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roll_lbl.add_theme_font_size_override("font_size", 13)
+	roll_lbl.add_theme_color_override("font_color", Color("fff9ed"))
+	roll_row.add_child(roll_lbl)
+	_mouse_roll_check = CheckButton.new()
+	_mouse_roll_check.name = "MouseRollEnabledCheck"
+	_mouse_roll_check.button_pressed = mouse_roll_enabled
+	_mouse_roll_check.text = "ENABLED" if mouse_roll_enabled else "OFF"
+	_mouse_roll_check.toggled.connect(func(on: bool):
+		mouse_roll_enabled = on
+		_refresh_mouse_ui()
+		_save_bindings()
+		bindings_changed.emit()
+	)
+	roll_row.add_child(_mouse_roll_check)
+
 	for sec in SECTIONS:
 		var hdr := Label.new()
 		hdr.text = str(sec.title)
@@ -402,6 +428,9 @@ func _refresh_mouse_ui() -> void:
 	if is_instance_valid(_invert_y_check):
 		_invert_y_check.set_pressed_no_signal(mouse_invert_y)
 		_invert_y_check.text = "INVERTED" if mouse_invert_y else "NORMAL"
+	if is_instance_valid(_mouse_roll_check):
+		_mouse_roll_check.set_pressed_no_signal(mouse_roll_enabled)
+		_mouse_roll_check.text = "ENABLED" if mouse_roll_enabled else "OFF"
 
 func _refresh_labels() -> void:
 	_refresh_mouse_ui()
@@ -444,6 +473,7 @@ func _save_bindings() -> void:
 			"mouse_aim_sensitivity": mouse_aim_sensitivity,
 			"mouse_look_sensitivity": mouse_look_sensitivity,
 			"mouse_invert_y": mouse_invert_y,
+			"mouse_roll_enabled": mouse_roll_enabled,
 		}, "  "))
 
 func _load_bindings() -> void:
@@ -456,6 +486,7 @@ func _load_bindings() -> void:
 	mouse_aim_sensitivity = clampf(float(parsed.get("mouse_aim_sensitivity", 1.0)), 0.25, 2.50)
 	mouse_look_sensitivity = clampf(float(parsed.get("mouse_look_sensitivity", 1.0)), 0.25, 2.50)
 	mouse_invert_y = bool(parsed.get("mouse_invert_y", false))
+	mouse_roll_enabled = bool(parsed.get("mouse_roll_enabled", false))
 	var saved = parsed.get("bindings", parsed)
 	if not (saved is Dictionary):
 		return
